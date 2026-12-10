@@ -1,0 +1,27 @@
+# Specification map and verification plan
+
+The Problem Statement defines transport, validation, sequencing, ledger behavior and public responses. Rule Language defines compilation, evaluation and features. Night 0 verifies the published example. The playbook defines implementation and team workflow.
+
+| Contract | Required behavior | Verification |
+|---|---|---|
+| Statement §§5, 8 | GET /health returns 200 and status ok. POST /decide returns 200 ACK for non-money events, or money decision, ordered reasons and matches, actions, available balance and explanation. Include enabled-rule facts only when rules ran. | HTTP tests and replay |
+| §§7.2–7.7 | SESSION_START takes config with night bounds, hold capacity, gap timeout, accounts and rules. RULES_UPDATE takes a complete ruleset. SESSION_END adds no fields. | Validation and session tests |
+| §7.3 | LOGIN takes customer, device, geo and success. DEVICE_CHANGE takes customer and old/new device. SIM_SWAP takes customer. PASSWORD_RESET takes customer, device and method. BENEFICIARY_ADD takes customer and beneficiary. ANALYST_VERDICT takes ref_seq and verdict. | Validation and chaos |
+| §7.3 | All money events take customer, account and positive integer amount. TRANSFER adds rail, device, geo, counterparty and optional memo. MFS_CASHOUT adds agent, geo and optional memo. CARD_TXN adds card, merchant and entry mode. BILL_PAY adds biller category. SALARY_CREDIT adds source. REMITTANCE_IN adds source country. | Validation and chaos |
+| §§7–8 | 400 MALFORMED_JSON, UNKNOWN_TYPE, UNKNOWN_SESSION, MISSING_FIELD, INVALID_FIELD, UNKNOWN_ACCOUNT. None consume a slot. | Validation and reuse of seq |
+| §§6, 8 | Per-session exact order. Wait for gaps, then advance. 409 STALE_SEQ after a skipped slot. Canonical-payload duplicates await or reuse the original response. 409 PAYLOAD_MISMATCH for changed payload. | Queue tests, simultaneous delivery waves, 20 isolated nights |
+| Language §1.8 | 422 COMPILATION_FAILED consumes the slot. Failed start initializes accounts and keeps the supplied default. Failed updates retain the last active ruleset. | Compiler and session tests |
+| Statement §10 | Credit incoming money, check freeze, check funds, evaluate rules, enforce analyst capacity, apply freeze, settle and store. External approvals debit. Internal approvals also credit. Holds reserve. Declines preserve balance. | Ledger tests and 30-request burst |
+| §10.3–5 | Hold slots use the held event's Dhaka clock hour. An open hold is released by FRAUD or captured by LEGIT. A FRAUD verdict names the payee of any earlier processed transfer. Freeze blocks later debits through night end. | Verdict, capacity, freeze and settlement tests |
+| Language §§1.1–1.5 | all, any and not groups. eq, neq, gt, gte, lt, lte, in, not_in, contains_any, is_missing. Strict types, NFC substring matching, explicit missing values, enabled rules, priority and code-point tie-breaking, stop. | Evaluator and compiler tests |
+| Language §2 | Event keywords include type, amount, account, customer profile, geo, device, rail, memo, counterparty, agent, card, merchant, entry mode, biller, source, source country, success, device change, reset method, beneficiary and verdict fields. | Keyword registry and schema tests |
+| Language §2 | Built-ins are account.balance, txn.hour, txn.geo_is_home, txn.amount_pct_of_monthly_avg, counterparty.is_new, counterparty.first_seen_days, counterparty.confirmed_fraud and counterparty.mins_since_beneficiary_add. | Built-in tests |
+| Language §§1.6, 2 | Features use earlier valid processed events and inclusive event-time windows, with feature-specific keys, filters, empty values and current-event inclusion. The registry records each expanded window and operation. | Boundary tests generated from the registry and targeted independent examples |
+| Language §1.7 | Conventional English phrases, numeric bounds, quoted values, enums, spoken lists, explicit groups, outcome order, freeze and stop. Unpublished feature names resolve to missing. | Three Night 0 translations and 60 spoken variants |
+| Statement §§12–14 | Night 0 wave sends 4 before 3. Compare status and full body except explanation. Measure p50/p95/max. Confirm HTTPS and one always-on instance before submission. | Local and live tool runs |
+
+Feature inventory: agents_90m, bills_20m, card_30m, card_cnt_5m, card_count_10m, card_max_120m, card_max_30m, card_txn_15m, cash_count_60m, cash_max_45m, cashouts_10m, cp_senders_30m, cust_amt_60m, dev_big_60m, dev_fail_30m, dev_people_60m, devices_60m, failed_25m, failed_logins_{20,30,45,60}m, last_memo, last_out_memo, last_reset_method, mins_since_device_change, mins_since_fail, mins_since_login, mins_since_out, mins_since_reset, mins_since_sim_swap, new_device, out_cnt_60m, out_count_{10,15,20,25,30}m, out_new_sum_90m, out_sum_30m_inc, out_sum_{15,30,60,90}m, payers_60m, senders_15m, senders_to_cp_60m, small_card_10m, tr_max_60m.
+
+Rule reasons: ACCOUNT_TAKEOVER, MULE_ACTIVITY, SOCIAL_ENGINEERING_SCAM, CARD_TESTING, DORMANT_REACTIVATION, NONE. Pipeline reasons: ACCOUNT_FROZEN, INSUFFICIENT_FUNDS, HOLD_CAPACITY_EXCEEDED.
+
+Implementation order is transport smoke test, module contracts, validation and queue, feature registry and evaluator, compiler, ledger and trace, replay/chaos/load, then release audit. A successful Night 0 run verifies the public fixture. Hidden-night behavior requires independent boundary and concurrency tests.

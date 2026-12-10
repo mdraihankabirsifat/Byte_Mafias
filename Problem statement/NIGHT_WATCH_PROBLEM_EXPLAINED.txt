@@ -1,0 +1,270 @@
+=====================================================================
+NIGHT WATCH - THE PROBLEM EXPLAINED SIMPLY
+Byte City AI Hackathon (RUET CSE Fest 2K27) - Mission 01, Online Preliminary
+=====================================================================
+
+1. WHAT YOU ARE BUILDING
+---------------------------------------------------------------------
+A fraud-catching engine for a fictional bank (Byte City Bank). It is one
+HTTP service with two endpoints:
+
+  GET  /health   -> returns {"status":"ok"}
+  POST /decide   -> takes ONE event as JSON, returns ONE answer as JSON
+
+An automated grader streams the events of many simulated banking nights
+to your service. For every event you must return exactly one correct
+answer, immediately, in the HTTP response. There are no callbacks and no
+polling.
+
+What you submit before 10:00 PM: the base URL of your deployed service,
+the GitHub repository, and an explanation video (used only to break
+ties). The commit hash is not a separate requirement of this problem
+statement. If the form has no hash field, the repository link is enough.
+Do not push anything after your final commit.
+
+
+2. WHAT "A NIGHT" MEANS
+---------------------------------------------------------------------
+One night = one session_id. A night contains many events such as LOGIN,
+TRANSFER, SIM_SWAP, SALARY_CREDIT and so on. Nights are completely
+isolated from each other. Nothing carries over.
+
+  - seq = 1 is always SESSION_START (sent alone; the grader waits for
+    your answer before sending anything else in that night).
+  - seq = N (the last one) is always SESSION_END.
+
+For every night you must remember:
+  - each account's balance, held money, and whether it is frozen
+  - the history of everything that has happened (needed to compute
+    "features" such as the number of failed logins in the last 45
+    minutes)
+  - which ruleset is currently live
+  - the answer you already gave to each seq (for duplicates)
+
+
+3. WHAT YOUR SERVICE DOES FOR EACH EVENT
+---------------------------------------------------------------------
+NON-MONEY EVENTS (LOGIN, SIM_SWAP, DEVICE_CHANGE, PASSWORD_RESET,
+BENEFICIARY_ADD, ANALYST_VERDICT, RULES_UPDATE, SESSION_START,
+SESSION_END):
+  Reply with the plain ACK:
+  {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
+
+MONEY EVENTS:
+  Money coming in : SALARY_CREDIT, REMITTANCE_IN
+  Money going out : TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY
+
+Every money event goes through these 7 steps, in this order:
+
+  1. Money coming in: credit the account, answer APPROVE with
+     ["NONE"]. No rules are used.
+  2. Account is frozen: DECLINE with ["ACCOUNT_FROZEN"].
+  3. Available balance is lower than the amount: DECLINE with
+     ["INSUFFICIENT_FUNDS"].
+  4. Run the rule engine on the live ruleset.
+  5. If the rules say HOLD but this hour's analyst capacity is already
+     used up: change it to APPROVE with ["HOLD_CAPACITY_EXCEEDED"]
+     (matched_rules stays as it was).
+  6. If the final decision is DECLINE and a matched DECLINE rule has
+     freeze = true: add the action {"type":"FREEZE","account_id":...}
+     and freeze the account for the rest of the night.
+  7. Apply the money effect, set balance_after, and store the answer
+     under its seq.
+
+Money effects:
+  APPROVE : the amount is taken from the account
+  HOLD    : the amount is reserved (available balance goes down) until
+            an analyst decides
+  DECLINE : nothing changes
+  Approved INTERNAL transfers credit the receiving account immediately;
+  held ones credit it only if an analyst later says LEGIT.
+  Money coming in is always credited, even into a frozen account.
+
+ANALYST_VERDICT (FRAUD or LEGIT) refers to an earlier event by ref_seq:
+  - Only if that event's stored decision was HOLD and the hold is still
+    open does it change money: FRAUD releases the reserved amount, LEGIT
+    makes it a final debit (and credits the receiver of an INTERNAL
+    transfer).
+  - In every other case it has no money effect.
+  - A FRAUD verdict on a TRANSFER also marks the payee as a confirmed
+    fraudster from then on (counterparty.confirmed_fraud = true).
+
+HOLD capacity: analysts can take at most hold_capacity_per_hour holds
+in each Dhaka clock hour (hour of the held event). Only final HOLDs use
+capacity, and it never comes back during that hour.
+
+
+4. THE RULES (THE HARDEST PART)
+---------------------------------------------------------------------
+Fraud rules arrive as spoken English, for example:
+
+  "If the customer's SIM was swapped 60 minutes ago or less, and it's a
+   transfer to a payee they have never paid before, and on top of both
+   of those either the amount is 50000 Taka or more or the account has
+   already sent 1 or more outgoing payments in the 10 minutes before
+   this one, then decline it as an account takeover, freeze the
+   account, and don't check any further rules."
+
+Your job is to turn each sentence into an exact rule:
+  { id, when: <condition>, then: {decision, reason, freeze}, stop }
+and run it exactly.
+
+How to do it:
+  - The Rule Language PDF has a keyword table. Every phrase in a rule
+    maps to exactly one keyword. Example: "the number of outgoing
+    payments (transfers, MFS cash-outs, card payments or bill payments)
+    from the same account in the 10 minutes before this one" is
+    f.out_count_10m.
+  - The desk always follows fixed wording conventions (Rule Language
+    section 1.7): numbers in digits, open text in double quotes, "X or
+    more" means gte, "more than" means gt, "is one of" means in, "it is
+    not the case that" means not, and so on.
+  - The outcome is always said completely: approve / hold / decline, a
+    reason ("as an account takeover", "as mule activity", "as a social
+    engineering scam", "as card testing", "as a dormant reactivation",
+    or "with no fraud reason"), "and freeze the account" if freeze, and
+    either "don't check any further rules" (stop) or "keep checking the
+    rest" (continue).
+
+Rules can change in the middle of the night. A RULES_UPDATE is a
+complete replacement of the ruleset. Decisions you already made never
+change. A feature that a new rule reads still sees everything that
+happened earlier in the night.
+
+Rule evaluation:
+  - enabled rules only, lowest priority number first, ties by id
+  - a matched rule with stop = true ends evaluation
+  - nothing matched: use the ruleset's default decision and reason
+  - a condition is exactly true or false. If a fact is missing, null or
+    the wrong type, the leaf is false for every operator except
+    is_missing (even for neq and not_in). Booleans are not numbers.
+  - never invent your own fraud checks; follow the text exactly, even
+    if it looks like a mistake
+
+Facts in your answer: for every money event that reached the rule
+engine, "facts" must contain the value of every built-in fact and
+f.* feature that ANY ENABLED rule of the live ruleset reads (null if
+missing). Do not echo event.* fields.
+
+Features (counts, sums, "minutes since", and so on) are computed from
+the history of the night: every valid, non-duplicate event already
+processed, in seq order, whatever decision it got. Lost, invalid,
+duplicate and given-up events are not in it. Windows include both ends
+([t - W, t]). Each feature says whether the current event counts.
+
+
+5. THE FOUR MESSY-DELIVERY PROBLEMS
+---------------------------------------------------------------------
+  OUT OF ORDER  Event 4 may arrive before event 3. Process strictly in
+                seq order. If a seq never arrives, wait gap_timeout_ms
+                (1500 ms), then give that slot up and continue. If the
+                event shows up later, answer 409 STALE_SEQ.
+
+  DUPLICATES    The same event may arrive twice. Return exactly the
+                first answer you gave, even if the rules changed since.
+                Same seq with a different payload: 409 PAYLOAD_MISMATCH.
+
+  CONCURRENCY   Up to about 30 requests for the same account can arrive
+                at the same moment. Never approve more than the balance
+                allows.
+
+  TIME LIMIT    Every /decide call must be answered within 8 seconds,
+                including time spent waiting for a gap and time spent
+                compiling rules.
+
+
+6. ERRORS
+---------------------------------------------------------------------
+  400 MALFORMED_JSON    body is not valid JSON or not a JSON object
+  400 MISSING_FIELD     required field absent, or present with null
+  400 INVALID_FIELD     wrong type or impossible value (non-integer or
+                        non-positive amount, unknown rail, bad timestamp)
+  400 UNKNOWN_TYPE      type is not an event type
+  400 UNKNOWN_SESSION   session_id never had a SESSION_START
+  400 UNKNOWN_ACCOUNT   money event's account (or INTERNAL counterparty)
+                        is not in config.accounts
+  409 PAYLOAD_MISMATCH  same seq, different payload
+  409 STALE_SEQ         event arrives after the night moved past its seq
+  422 COMPILATION_FAILED  you could not compile the rules of a valid
+                        SESSION_START or RULES_UPDATE (only allowed on
+                        those two types)
+
+A 400 changes nothing and does not use up the seq (the grader sends a
+valid event with that seq later, or never). A 422 does use the seq. After
+a failed SESSION_START the night exists without rules (the default
+applies). After a failed RULES_UPDATE the old rules stay.
+
+
+7. NIGHT 0 (THE PRACTICE FILE), STEP BY STEP
+---------------------------------------------------------------------
+The file has 7 events:
+  seq 1  SESSION_START (rules R-1, one account with balance 80000,
+         hold capacity 5 per hour, gap timeout 1500 ms)
+  seq 2  LOGIN
+  seq 3  LOGIN        } sent out of order: 4 first, then 3
+  seq 4  SIM_SWAP     }
+  seq 5  RULES_UPDATE (R-2: same SIM-swap rule reworded, plus a new rule
+         about failed logins in the last 45 minutes)
+  seq 6  TRANSFER of 15000 Taka to a new payee
+  seq 7  SESSION_END
+
+Seq 6 answer: HOLD, reason ACCOUNT_TAKEOVER, matched rule R-ATO-03,
+balance_after 65000 (15000 reserved). The facts show
+f.mins_since_sim_swap = 15, counterparty.is_new = true,
+f.out_count_10m = 0, f.failed_logins_45m = 2.
+
+Notice that f.out_count_10m is in the facts even though rule R-ATO-02
+did not match: facts include everything read by any enabled rule.
+
+
+8. SCORING (100 MARKS)
+---------------------------------------------------------------------
+  Facts and features     18      Idempotency   9
+  Rule engine            14      Validation    7
+  Concurrency            12      Isolation     6
+  Out-of-order           12
+  Consequences (Taka)    12
+  Ledger                 10
+
+Every graded field of every response is one check: status/error code,
+decision, reason_codes, matched_rules, actions, balance_after and each
+value inside facts. After one wrong answer, your night goes a different
+way, and later answers are graded against what a correct service would
+say given your earlier answers, so one mistake is not counted again and
+again. A duplicate must repeat your own first answer.
+
+Taka saved: on nights with fraud, Saved = Taka of fraud you held or
+declined minus 1.5 times the Taka of legitimate payments you held or
+declined. Your score is your Saved divided by the correct service's
+Saved, kept between 0 and 1. Applying the official rules exactly scores
+1. Declining everything scores 0.
+
+Ranking: total score, then total Taka saved, then the explanation video.
+
+
+9. TIMELINE AND RELIABILITY
+---------------------------------------------------------------------
+  10 Dec, 6:00 PM  problem released, build window opens
+  10 Dec, 10:00 PM submissions lock (no commits or redeploys after this)
+  until 12 Dec, 10:00 PM  evaluation window: keep your service UP
+  14 Dec, 10:00 PM  top 40 finalists announced
+  1-2 Jan 2027     onsite final at RUET
+
+Your service must answer /health within 90 seconds of the grader's first
+call (cold start is fine), answer each /decide within 8 seconds, and stay
+up for the whole 48-hour evaluation. Use a single always-on instance:
+all state is in memory, so do not run multiple workers or instances.
+
+
+10. BIGGEST OPEN QUESTION
+---------------------------------------------------------------------
+When several rules match and none of the matched rules stops the
+evaluation, the documents do not clearly say how the final decision is
+chosen. Night 0 only has one matched rule, so it cannot settle this.
+Working assumption used in the playbook: the last matched rule decides
+the decision and freeze flag, and reason_codes lists the reasons of the
+matched rules in order without duplicates and without NONE (or ["NONE"]
+if nothing is left). Keep this in one function so it can be flipped
+quickly, and ask the organisers through the official email
+(csefest@cse.ruet.ac.bd) or the official Facebook page.
+=====================================================================

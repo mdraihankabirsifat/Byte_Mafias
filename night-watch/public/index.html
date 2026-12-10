@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>Night Watch | Fraud Intelligence Control Room</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2364e8d0' d='M12 2 5 5v6c0 7.5 7 11 7 11s7-3.5 7-11V5z'/%3E%3Ccircle fill='%230b1220' cx='12' cy='11' r='2.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/" aria-label="Night Watch home">
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 22s7-3.5 7-11V5l-7-3-7 3v6c0 7.5 7 11 7 11Z" stroke="currentColor" stroke-width="1.5"/><path d="M8 11s1.5-2 4-2 4 2 4 2-1.5 2-4 2-4-2-4-2Z" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="11" r=".8" fill="currentColor"/></svg></span>
+        <span><strong>Night Watch</strong><small>Byte City Bank · Fraud Intelligence</small></span>
+      </a>
+      <span id="health" class="health" role="status">Checking API</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <p class="eyebrow">Fraud intelligence control room</p>
+        <h1 id="hero-title">Detect. Decide.<br><span>Protect.</span></h1>
+        <p class="lead">See the signal. Stop the fraud.</p>
+        <p class="intro">Night Watch evaluates events against active fraud rules, processes each session in sequence, and applies decisions to its ledger.</p>
+        <div class="hero-action">
+          <button id="run" type="button">Run Night 0 demonstration <span aria-hidden="true">↗</span></button>
+          <span>Synthetic competition fixture · isolated demo session</span>
+        </div>
+      </div>
+      <ol class="steps">
+        <li><span class="step-icon" aria-hidden="true">⌕</span><div><strong>Detect</strong><p>Collect event data and historical facts.</p></div></li>
+        <li><span class="step-icon" aria-hidden="true">≡</span><div><strong>Decide</strong><p>Evaluate enabled rules in priority order.</p></div></li>
+        <li><span class="step-icon" aria-hidden="true">◇</span><div><strong>Protect</strong><p>Approve, hold or decline and settle the ledger.</p></div></li>
+      </ol>
+    </section>
+
+    <section id="demo" class="panel demo" aria-labelledby="demo-title">
+      <header class="panel-heading">
+        <div><p class="eyebrow">Live API demonstration</p><h2 id="demo-title" tabindex="-1">Night 0 event stream</h2></div>
+        <span id="session" class="session">Synthetic demo session · Ready to start</span>
+      </header>
+      <p id="progress" class="progress" role="status" aria-atomic="true">Run Night 0 to send the official test events to this API.</p>
+      <div id="results-table" class="table-wrap" tabindex="0" role="region" aria-label="Night 0 deliveries" hidden>
+        <table>
+          <caption class="sr-only">Actual API responses in delivery order</caption>
+          <thead><tr><th scope="col">Delivery</th><th scope="col">Sequence</th><th scope="col">Event</th><th scope="col">HTTP</th><th scope="col">Decision</th><th scope="col">Reasons</th><th scope="col">Rules</th><th scope="col">Available balance</th><th scope="col">Response</th></tr></thead>
+          <tbody id="events"></tbody>
+        </table>
+      </div>
+      <section id="detail" class="detail" aria-labelledby="detail-title" hidden>
+        <h3 id="detail-title">Money event decision</h3>
+        <dl id="detail-fields"></dl>
+      </section>
+    </section>
+
+    <section class="engine" aria-labelledby="engine-title">
+      <p class="eyebrow">Under the hood</p><h2 id="engine-title">How the engine works</h2>
+      <ol class="flow">
+        <li><strong>Validate event</strong><p>Check the request and session.</p></li>
+        <li><strong>Order &amp; deduplicate</strong><p>Wait for missing sequences and replay identical retries.</p></li>
+        <li><strong>Evaluate rules</strong><p>Read enabled rules and their required facts.</p></li>
+        <li><strong>Apply ledger</strong><p>Settle debits, credits, holds and verdicts.</p></li>
+        <li><strong>Return response</strong><p>Report the decision and store it for retries.</p></li>
+      </ol>
+      <p class="engine-note">A deterministic parser translates spoken rules. An optional model can help translate rules when configured.</p>
+    </section>
+
+    <section class="capabilities" aria-labelledby="cap-title">
+      <h2 id="cap-title">Engineering capabilities</h2>
+      <dl class="rubric">
+        <div><dt>Facts &amp; features</dt><dd>Historical facts and event-time windows.</dd></div>
+        <div><dt>Rule engine</dt><dd>Typed conditions compiled from spoken rules.</dd></div>
+        <div><dt>Concurrency</dt><dd>Ordered balance updates within each session.</dd></div>
+        <div><dt>Out-of-order delivery</dt><dd>Sequence queue and bounded gap waits.</dd></div>
+        <div><dt>Consequences</dt><dd>Decisions affect available funds.</dd></div>
+        <div><dt>Ledger</dt><dd>Balances, reservations, freezes and settlement.</dd></div>
+        <div><dt>Idempotency</dt><dd>Identical retries receive the original response.</dd></div>
+        <div><dt>Validation</dt><dd>Schema checks and defined API errors.</dd></div>
+        <div><dt>Session isolation</dt><dd>Each session owns its own state.</dd></div>
+      </dl>
+    </section>
+  </main>
+  <footer class="shell footer">Byte_Mafias · RUET CSE Fest 2K27 · Mission 01</footer>
+</body>
+</html>

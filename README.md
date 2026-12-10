@@ -21,6 +21,8 @@ npm test
 npm start
 ```
 
+Open [Night Watch locally](http://localhost:3000/) and select **Run Night 0 demonstration**. The dashboard replays the official synthetic events through the local API in a fresh session. It shows delivery order, HTTP status, decisions and balances, with expandable JSON for each successful response.
+
 | Environment variable | Default or purpose |
 |---|---|
 | `PORT` | `3000` locally. Render supplies its own port. |
@@ -205,6 +207,16 @@ Replay checks the seven official deliveries and verifies that a duplicate gets i
 | Curated fixtures | 31 deliveries across 7 nights |
 | Deep fixtures | 372 deliveries across 61 nights using the checked-in expectation corrections |
 | Remaining tests | Compiler variants, ledger effects, validation, deadlines, isolation and HTTP behavior |
+
+### PowerShell output
+
+The screenshot shows the earlier 420-test run, including the 31 curated and 372 deep deliveries. The current suite also checks that the dashboard serves the Night 0 inputs without exposing the answer key.
+
+![PowerShell test output showing Night 0 first, followed by the edge fixtures and remaining tests, with zero failures](night-watch/docs/screenshots/powershell-tests.png)
+
+The local health endpoint returned `{"status":"ok"}` and all seven official Night 0 responses matched.
+
+![PowerShell output showing a successful local health check and seven matching Night 0 responses](night-watch/docs/screenshots/powershell-night0.png)
 
 ### Replay the deep edge cases
 

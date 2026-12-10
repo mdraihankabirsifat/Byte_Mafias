@@ -1,10 +1,19 @@
 'use strict';
 
 const express = require('express');
+const { join } = require('node:path');
 
 const { createStore } = require('./session');
 const { prepare, processEvent } = require('./pipeline');
 const { stringifyExact } = require('./exact-json');
+const night0 = require(join(__dirname, '..', 'fixtures', 'night0.json'));
+
+// Publish only event inputs and delivery metadata to the browser.
+const demo = {
+  night: night0.night,
+  waves: night0.waves.map(({ kind, order }) => ({ kind, order })),
+  deliveries: night0.deliveries.map(({ event, wave, block }) => ({ event, wave, block })),
+};
 
 function createApp(options) {
   const { reportInternalError = () => console.error('Night Watch: internal request failure'), ...storeOptions } = options ?? {};
@@ -26,6 +35,8 @@ function createApp(options) {
     if (result.status >= 500) reportInternalError();
     return res.status(result.status).type('application/json').send(stringifyExact(result.body));
   });
+  app.get('/demo/night0', (_req, res) => res.json(demo));
+  app.use(express.static(join(__dirname, '..', 'public')));
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     if (error.status >= 400 && error.status < 500) {

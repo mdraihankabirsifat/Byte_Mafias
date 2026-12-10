@@ -1,0 +1,865 @@
+=====================================================================
+BYTE_MAFIAS | NIGHT WATCH PLAYBOOK  (Byte City AI Hackathon, Mission 01)
+Team: Sajib, Sifat, Ifat, Atul
+Contest: 10 Dec 2026, 6:00 PM - 10:00 PM BST. Submissions lock at 10:00 PM.
+Plan: code freeze 9:00 PM, SUBMIT by 9:30 PM, last 30 minutes = buffer.
+=====================================================================
+
+0. READ THIS FIRST
+---------------------------------------------------------------------
+Nobody can guarantee a win. What this playbook does is put your hours
+where the marks are. The score is 100 marks:
+
+  Facts & features 18 | Rule engine 14 | Concurrency 12 | Out-of-order 12
+  Consequences (Taka saved) 12 | Ledger 10 | Idempotency 9
+  Validation 7 | Isolation 6
+
+Winning levers, in order:
+  1. An exactly correct engine on the default rules and the Night 0 file.
+     Most marks (ledger, ordering, idempotency, validation, isolation,
+     concurrency) do not depend on the rule compiler at all.
+  2. The rule compiler (spoken English -> compiled rule). A wrong rule
+     costs marks wherever it changes a decision, a reason, a matched rule
+     or a fact. This is where teams will differ.
+  3. Staying online and under 8 s per request for the whole 48 hours.
+  4. A clean README and a clear explanation video (tie-break only).
+
+Do not add fraud checks of your own. Enforce the rule text exactly,
+even if it looks like a mistake. Never hard-code Night 0 answers.
+
+How to use this file:
+  - Paste the MASTER CONTEXT (section 4) at the start of EVERY agent
+    session, then paste the stage prompt. Attach the three problem files
+    to the session:
+      Night_Watch_Problem_Statement.pdf
+      Night_Watch_Rule_Language.pdf
+      Night_Watch_Night_0.json
+  - Follow each stage's TO-DO list, run its DONE-WHEN check, then commit
+    with the exact commit messages given.
+  - Replace every <placeholder> before sending a prompt.
+
+
+1. DECISIONS TO LOCK IN THE FIRST 15 MINUTES
+---------------------------------------------------------------------
+D1. STACK: Node.js (plain JavaScript, CommonJS), Express, ONE process.
+    All state is in memory per session_id. NEVER run multiple workers or
+    a cluster, and never scale to 2 instances: state would split and
+    nights would break.
+
+D2. OPEN POINT IN THE SPEC (important): when several rules match with
+    stop=false, the documents say matched_rules lists the matched ids in
+    evaluation order and reason_codes comes "from the matched rules",
+    but they do NOT state how the final decision is chosen. Night 0 only
+    has one matched rule, so it cannot tell us.
+    Working assumption until proven otherwise:
+      - final decision and freeze flag: the outcome of the LAST matched
+        rule (that is what the stop flag exists to prevent: a stop rule
+        keeps later rules from overriding it);
+      - reason_codes: the reasons of the matched rules in evaluation
+        order, duplicates removed, "NONE" entries dropped; if nothing
+        is left, ["NONE"]; the default's reason when no rule matches;
+      - step 6 freeze: the final decision is DECLINE and ANY matched
+        DECLINE rule has freeze true (this is stated in the spec).
+    Put this in ONE function, resolveOutcome(matchedRules, ruleset),
+    with a comment "ASSUMPTION D2", so it can be flipped in one minute.
+    Also email csefest@cse.ruet.ac.bd (and check the official Facebook
+    page) with the exact question; use any answer immediately.
+    Record the final choice in docs/DECISIONS.md.
+
+D3. RULE COMPILER: deterministic phrase parser first (the desk's wording
+    is strictly conventional, Rule Language section 1.7), LLM fallback
+    for anything the parser cannot resolve with certainty. Always
+    validate against the keyword whitelist, cache by text hash, 5 s
+    timeout on the LLM call, all rules of a ruleset compiled in parallel
+    (compile time counts toward the 8 s request limit).
+    API key ONLY in an environment variable, never in the repo.
+
+D4. TIME: store event time as epoch seconds parsed from the
+    YYYY-MM-DDTHH:MM:SS+06:00 string. Dhaka hour = floor(((epoch +
+    6*3600) mod 86400) / 3600). Dhaka calendar day = floor((epoch +
+    6*3600) / 86400).
+
+D5. NUMBERS: amounts are integers and may exceed 32 bits. JavaScript
+    numbers are safe up to 2^53; reject non-integers with INVALID_FIELD.
+
+
+2. GIT WORKFLOW (everybody)
+---------------------------------------------------------------------
+Rules from the contest: the repo must be NEW (created after 6:00 PM),
+commit regularly, make it public or share with the organisers after the
+deadline, list AI tools in the README. Every member must be able to
+explain the code.
+
+Work directly on main with strict file ownership (no merge conflicts):
+
+  Sajib : src/server.js, src/session.js, src/pipeline.js, src/validate.js,
+          docs/INTERFACES.md, docs/DECISIONS.md
+  Sifat : src/features.js, src/evaluator.js, src/timeutil.js, test/features.*.js,
+          test/evaluator.*.js
+  Atul  : src/compiler.js, src/keywords.js (read-only for others after Stage 3),
+          test/compiler.*.js, prompts/ (LLM prompt text)
+  Ifat  : package.json, .gitignore, .env.example, README.md, tools/*,
+          fixtures/*, test/replay.*.js, Dockerfile/render config
+
+Setup (Ifat, once):
+  git init
+  git branch -M main
+  git remote add origin <https-url-of-new-github-repo>
+  (add Sajib, Sifat, Atul as collaborators on GitHub)
+
+Setup (each other member, once):
+  git clone <repo-url> && cd <repo>
+  git config user.name "<Your Name>"
+  git config user.email "<your github email>"
+
+Commit loop (do it at least every 20-30 minutes, and after every
+green test run):
+  git status
+  git add <only your owned files>        # never "git add ." blindly
+  git commit -m "<type>(<scope>): <summary>"
+  git pull --rebase origin main
+  <run the tests again if others' code came in>
+  git push origin main
+
+If git pull --rebase reports a conflict: STOP, do not guess. Call the
+owner of that file. Resolve, then: git add <file> && git rebase
+--continue && git push origin main.
+
+Commit message format (Conventional Commits, lower-case, imperative,
+under 72 characters):
+  feat(engine): add per-session ordering queue
+  fix(features): include window boundary at t-W
+  test(compiler): add 30 spoken variants
+  chore(deploy): add render config
+  docs(readme): list AI tools used
+Types allowed: feat, fix, test, docs, chore, perf, refactor.
+
+Never commit: .env, API keys, node_modules, PDFs of the problem.
+Optional, honest trailer on AI-written commits:
+  git commit -m "feat(...): ..." -m "Assisted-by: <tool name>"
+
+
+3. FILE LAYOUT
+---------------------------------------------------------------------
+  package.json
+  .gitignore            (node_modules, .env)
+  .env.example          (PORT, LLM_API_KEY, LLM_MODEL placeholders)
+  README.md
+  docs/INTERFACES.md    docs/DECISIONS.md    docs/SPEC_NOTES.md
+  src/server.js         src/validate.js      src/session.js
+  src/pipeline.js       src/compiler.js      src/keywords.js
+  src/features.js       src/evaluator.js     src/timeutil.js
+  fixtures/night0.json  (copy of Night_Watch_Night_0.json)
+  tools/replay.js       tools/chaos.js       tools/loadgen.js
+  test/*.test.js        (use node:test, no heavy dependencies)
+
+
+4. MASTER CONTEXT  (paste at the start of EVERY agent session)
+---------------------------------------------------------------------
+----- MASTER CONTEXT START -----
+You are helping a 4-person student team build the Mission 01 solution
+for the Byte City AI Hackathon (RUET CSE Fest 2K27): "Night Watch", a
+real-time bank fraud rule engine exposed as an HTTP service. Attached
+files: the Problem Statement PDF, the Rule Language PDF and the
+Night 0 practice file (JSON, with exact expected responses). Read them
+fully before answering. They are the only source of truth.
+
+Service: GET /health -> 200 {"status":"ok"}; POST /decide takes one JSON
+event and returns one JSON response, synchronously. State is kept per
+session_id (one simulated night, fully isolated). Stack: Node.js,
+CommonJS, Express, ONE process, in-memory state, no database.
+
+Hard requirements (every one is graded, field by field):
+- Event types: ANALYST_VERDICT, BENEFICIARY_ADD, BILL_PAY, CARD_TXN,
+  DEVICE_CHANGE, LOGIN, MFS_CASHOUT, PASSWORD_RESET, REMITTANCE_IN,
+  RULES_UPDATE, SALARY_CREDIT, SESSION_END, SESSION_START, SIM_SWAP,
+  TRANSFER. Money-in: SALARY_CREDIT, REMITTANCE_IN. Money-out: every
+  other event that carries an amount (TRANSFER, MFS_CASHOUT, CARD_TXN,
+  BILL_PAY).
+- Non-money events return exactly
+  {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}.
+- Errors: 400 MALFORMED_JSON, MISSING_FIELD (absent or null),
+  INVALID_FIELD, UNKNOWN_TYPE, UNKNOWN_SESSION, UNKNOWN_ACCOUNT;
+  409 PAYLOAD_MISMATCH, STALE_SEQ; 422 COMPILATION_FAILED (only on
+  SESSION_START and RULES_UPDATE, and it DOES take the seq's turn).
+  An invalid (400) event changes no state and does not use up its seq.
+- Ordering: seq 1 is SESSION_START (sent alone, wait for its ACK),
+  seq N is SESSION_END. Events may arrive out of order (stagger <=100 ms),
+  duplicated, late or never. Process strictly in seq order per session.
+  Wait up to config.gap_timeout_ms (1500) for a missing seq, then give
+  that slot up. A late copy of a given-up seq gets 409 STALE_SEQ.
+  Every /decide must be answered within 8 s (compile time included).
+- Idempotency: same seq + same payload returns the exact first response
+  (even if rules changed since, and even if the first request is still
+  waiting). Same seq + different payload returns 409 PAYLOAD_MISMATCH.
+- Money pipeline, in this order, for every valid new money event:
+  1 money-in: credit, APPROVE ["NONE"], no rules.
+  2 account frozen: DECLINE ["ACCOUNT_FROZEN"], matched_rules [].
+  3 available balance < amount: DECLINE ["INSUFFICIENT_FUNDS"].
+  4 rule engine on the live ruleset.
+  5 final HOLD but this Dhaka clock hour's hold capacity is used up:
+    decision APPROVE, reason_codes ["HOLD_CAPACITY_EXCEEDED"],
+    matched_rules unchanged. Only final HOLDs use capacity, forever.
+  6 final DECLINE and any matched DECLINE rule has freeze true:
+    actions [{"type":"FREEZE","account_id":...}] and freeze the account
+    (permanent, money-out only; incoming money is still credited).
+  7 apply the money effect, set balance_after, store the response.
+  APPROVE debits, HOLD reserves (lowers available balance), DECLINE does
+  nothing. Approved INTERNAL transfers credit the receiver at once; held
+  ones only after an analyst says LEGIT.
+- ANALYST_VERDICT(ref_seq, verdict): acts only on a stored decision HOLD
+  that is still open: FRAUD releases the reservation, LEGIT captures it
+  (and credits the receiver of an INTERNAL transfer). Anything else has
+  no money effect. A FRAUD verdict on a TRANSFER marks its
+  counterparty.account_id as confirmed fraud from then on.
+- Rules: arrive as English text inside a ruleset (SESSION_START.config.
+  rules and each RULES_UPDATE.rules, which is a COMPLETE replacement).
+  Convert each text to {id, when, then:{decision,reason,freeze}, stop}
+  using the keyword table. Evaluate enabled rules by priority ascending,
+  ties by id in code-point order. A matched stop rule ends evaluation.
+  No match -> the ruleset default {decision, reason}.
+- History for features = every valid, non-duplicate event already
+  processed in the night, in seq order, with whatever decision it got
+  (including non-money events). Lost, invalid, duplicate and given-up
+  events are not in it. After a RULES_UPDATE, features still see the
+  whole night. Windows are [t-W, t] with both ends included; each
+  feature says whether the current event counts. Minutes-since are
+  floored whole minutes.
+- Strict typing: for every operator except is_missing, a leaf is false
+  when the fact is missing, null or of a type the operator or value does
+  not accept (this includes neq and not_in). Booleans are not numbers.
+  contains_any: NFC-normalise and lower-case both sides, substring test,
+  empty element matches any present string.
+- Response "facts": the value of every built-in fact and f.* feature
+  read by ANY ENABLED rule of the live ruleset, computed for this event,
+  null when missing. Never echo event.* fields.
+- Money responses also carry balance_after (integer) and explanation.
+- Do not invent any behaviour that is not in the documents. Never add
+  your own fraud checks. When something is ambiguous, isolate the choice
+  in one clearly named function with an "ASSUMPTION" comment and tell me.
+Code quality: small readable functions, no clever tricks (every member
+must be able to explain the code), no secrets in the repo, no
+dependencies beyond express (and an HTTP client for the LLM fallback).
+----- MASTER CONTEXT END -----
+
+
+5. STAGES
+=====================================================================
+
+---------------------------------------------------------------------
+STAGE 0 - PREFLIGHT (before 6:00 PM)   Owner: everyone
+---------------------------------------------------------------------
+TO-DO
+ [ ] Ifat: hosting account logged in (Render / Railway / Fly). Know how
+     to make the service always-on; free tiers that sleep LOSE memory
+     state. Payment method ready if needed.
+ [ ] Atul: LLM API key (Anthropic/OpenAI/Gemini) tested with a one-line
+     call; know the fastest cheap model name; check quota.
+ [ ] Everyone: agent tool logged in, credits checked, GitHub login,
+     git installed, Node 18+ installed.
+ [ ] Decide the team leader (submits the form). Check the form access.
+ [ ] Phones charged, group call open, this file open on every laptop.
+RULE: no source code before 6:00 PM. Accounts and logins are fine.
+
+---------------------------------------------------------------------
+STAGE 1 - READ AND LOCK DECISIONS (6:00-6:20)   Owner: everyone
+---------------------------------------------------------------------
+TO-DO
+ [ ] Everybody reads the Problem Statement sections 5-11 and the Rule
+     Language fully (20 min, in parallel, no code).
+ [ ] Ifat: copy the 3 files into a local folder; run
+     pdftotext -layout <file>.pdf docs/<file>.txt  (so agents can
+     grep). Do not commit the PDFs.
+ [ ] Open Night_Watch_Night_0.json and trace seq 6 by hand: why it is a
+     HOLD, why facts contains f.out_count_10m (rule R-ATO-02 is enabled
+     and reads it even though it did not match).
+ [ ] Lock D1-D5 from section 1. Sajib sends the D2 question to the
+     organisers.
+ [ ] Assign owners (section 2) and confirm everyone has repo access.
+DONE-WHEN: all four can explain the 7-step pipeline and the history
+definition without looking.
+
+---------------------------------------------------------------------
+STAGE 2 - REPO, SKELETON, LIVE DEPLOY (6:00-6:40)   Owner: Ifat
+---------------------------------------------------------------------
+TO-DO
+ [ ] Create the empty GitHub repo; init locally; add collaborators.
+ [ ] Skeleton ONLY: GET /health, POST /decide placeholder that returns
+     400 MALFORMED_JSON on bad JSON and otherwise the plain ACK.
+ [ ] Deploy to a public HTTPS URL, single instance, always on, PORT from
+     env. Verify: curl https://<url>/health
+ [ ] Copy Night 0 to fixtures/night0.json.
+ [ ] Share the live URL in the team chat.
+PROMPT (after MASTER CONTEXT)
+----- PROMPT START -----
+Create a new Node.js (CommonJS) + Express repo with ONLY this: package.json
+(start script "node src/server.js", test script "node --test test/"),
+.gitignore (node_modules, .env), .env.example (PORT, LLM_API_KEY,
+LLM_MODEL), README.md stub, src/server.js. server.js: express with a body
+parser that does NOT crash on invalid JSON (read the raw body as text,
+JSON.parse it yourself); GET /health returns 200 {"status":"ok"};
+POST /decide returns 400 {"error":"MALFORMED_JSON"} if the body is not
+valid JSON or not a JSON object, otherwise 200 with the plain ACK body.
+Listen on process.env.PORT or 3000. Add a global error handler that never
+leaks a stack trace and never lets the process crash. Then give exact
+step-by-step commands to push to GitHub and to deploy on <Render|Railway|
+Fly> as ONE always-on instance with a public HTTPS URL, plus curl commands
+to verify /health and /decide.
+----- PROMPT END -----
+COMMITS (in this order)
+  git add package.json .gitignore .env.example README.md
+  git commit -m "chore(repo): initialise project with package and gitignore"
+  git add src/server.js
+  git commit -m "feat(server): add health endpoint and placeholder decide route"
+  git add fixtures/night0.json
+  git commit -m "chore(fixtures): add night 0 practice file"
+  git push -u origin main
+  (after deploy)
+  git add <render.yaml|Dockerfile|Procfile>
+  git commit -m "chore(deploy): add hosting configuration"
+  git push origin main
+DONE-WHEN: the live /health returns {"status":"ok"} and everyone has
+pulled main.
+
+---------------------------------------------------------------------
+STAGE 3 - INTERFACES AND KEYWORD CONSTANTS (6:15-6:45)   Owner: Sajib
+(keywords.js is generated by Atul in Stage 6; Sajib writes the contract)
+---------------------------------------------------------------------
+TO-DO
+ [ ] Write docs/INTERFACES.md: exact function signatures and data shapes
+     for compiler, features, evaluator, session, pipeline.
+ [ ] Write docs/DECISIONS.md with D1-D5 (and later the D2 answer).
+ [ ] Push within 30 minutes so Sifat and Atul code against it.
+PROMPT
+----- PROMPT START -----
+Do NOT write the engine yet. Produce docs/INTERFACES.md for the modules
+below, with exact signatures, parameter and return shapes and 1-2 JSON
+examples each, and a short rule for who owns what:
+1. compiler.compile(rulesetJson) -> Promise<{version, default:{decision,
+   reason}, rules:[{id, priority, enabled, when, then:{decision,reason,
+   freeze}, stop}]}>; throws CompileError.  'when' is the condition tree of
+   Rule Language 1.1.
+2. features.compute(keyword, history, event, ctx) -> value|null, where
+   ctx holds config, customer profile, confirmedFraudPayees, benefit
+   lookup data; and features.factsFor(keywords, history, event, ctx) ->
+   object keyword->value|null for the response "facts".
+   history is an array of records {seq, ts (epoch s), type, event,
+   response} in seq order.
+3. evaluator.evaluate(compiledRuleset, resolveFact(keyword)) ->
+   {matched:[ruleIds in evaluation order], matchedRules:[compiled rule],
+   readKeywords:Set (all keywords read by ENABLED rules, evaluated or
+   not)}; and evaluator.resolveOutcome(matchedRules, compiledRuleset) ->
+   {decision, reasonCodes, freeze}  (ASSUMPTION D2, one function).
+4. session: state shape {config, accounts:{id:{balance, reserved, frozen}},
+   holds:{seq:{account, amount, receiver|null, open}}, holdUsedByHour,
+   history, responsesBySeq, payloadHashBySeq, givenUp:Set, nextSeq,
+   waiters, ruleset (compiled), confirmedFraud:Set}.
+5. pipeline.run(session, record) -> response object for money events.
+6. Keyword whitelist constant shape in src/keywords.js.
+Also list the error-code table and the processing order for one /decide
+request (validate -> dedupe/payload check -> enqueue by seq -> wait for
+turn -> process -> store -> respond). Keep it under 3 pages.
+----- PROMPT END -----
+COMMITS
+  git add docs/INTERFACES.md docs/DECISIONS.md
+  git commit -m "docs(interfaces): define module contracts and locked decisions"
+  git pull --rebase origin main && git push origin main
+
+---------------------------------------------------------------------
+STAGE 4 - VALIDATION AND SESSION CORE (6:45-7:30)   Owner: Sajib
+---------------------------------------------------------------------
+TO-DO
+ [ ] src/validate.js: per-type required fields, types, enums, timestamp
+     format, positive integer amount; returns an error code or ok.
+ [ ] Order of checks: MALFORMED_JSON, UNKNOWN_TYPE, UNKNOWN_SESSION,
+     MISSING_FIELD (absent or null; memo optional), INVALID_FIELD,
+     UNKNOWN_ACCOUNT. Each test event has exactly one problem.
+ [ ] src/session.js: session map; SESSION_START creates the session
+     (config, accounts with opening balances); isolation by session_id.
+ [ ] Per-session ordering queue: requests wait for their turn; gap
+     timeout gives up a missing slot; STALE_SEQ for late copies of
+     given-up slots; seq already processed + identical payload ->
+     stored response; different payload -> PAYLOAD_MISMATCH; a duplicate
+     arriving while the first is still waiting awaits the same result.
+ [ ] 400s never touch state and never consume their seq.
+ [ ] Every request resolves within 8 s no matter what.
+PROMPT
+----- PROMPT START -----
+Implement src/validate.js, src/session.js and wire them into src/server.js
+per docs/INTERFACES.md. Details:
+(1) validate(body) returns null or an error code from the table, using
+the required fields of each event type (statement section 7.3-7.7).
+Required means present and not null; memo is optional. amount must be a
+positive integer (reject floats, strings, zero, negatives), rail in
+NPSB/BEFTN/RTGS/INTERNAL, entry_mode in ONLINE/POS, verdict in
+FRAUD/LEGIT, timestamps exactly YYYY-MM-DDTHH:MM:SS+06:00, segment and
+age_band in their enums, counterparty.first_seen null or YYYY-MM-DD with
+the key present. Money events: account_id must exist in
+config.accounts, else UNKNOWN_ACCOUNT; for INTERNAL transfers the
+counterparty.account_id must also exist. Unknown session_id (no
+SESSION_START yet) -> UNKNOWN_SESSION (SESSION_START itself is allowed).
+(2) Session store keyed by session_id, full isolation.
+(3) Per-session ordering: a request whose seq == nextSeq is processed
+immediately; a later seq waits as a pending promise; when blocked for
+gap_timeout_ms with a missing nextSeq, mark that seq as given up, advance,
+continue. A seq below nextSeq that was never processed is STALE_SEQ
+(409). A seq already stored with the same payload hash returns the stored
+response (await the first result if it is still pending); with a
+different payload -> PAYLOAD_MISMATCH (409). Hash the canonical JSON of
+the whole body.
+(4) 400 responses must not store anything or consume the seq.
+(5) A watchdog guarantees every /decide answers before 7 s (fall back to a
+safe response rather than hang).
+(6) Use a stub for the money pipeline and the rule engine for now (return
+the plain ACK for everything) so the ordering logic can be tested alone.
+Write node:test tests for: in-order, out-of-order pair (4 before 3),
+duplicate, payload mismatch, dropped seq with timeout then STALE_SEQ,
+every error code, two sessions with the same seq numbers.
+----- PROMPT END -----
+COMMITS
+  git add src/validate.js test/validate.test.js
+  git commit -m "feat(validate): add request validation and error codes"
+  git add src/session.js test/session.test.js
+  git commit -m "feat(session): add per-session ordering queue and gap timeout"
+  git commit -am "feat(session): add idempotency and payload mismatch handling"   # only if still your files
+  git add src/server.js
+  git commit -m "feat(server): route decide requests through session engine"
+  git pull --rebase origin main && git push origin main
+DONE-WHEN: node --test passes; replay of Night 0 gives the right ACKs
+for seq 1,2,3,4,5,7 (out-of-order 4,3 works).
+
+---------------------------------------------------------------------
+STAGE 5 - FEATURES AND EVALUATOR (6:45-8:00)   Owner: Sifat
+---------------------------------------------------------------------
+TO-DO
+ [ ] src/timeutil.js: parse the +06:00 timestamp to epoch seconds, Dhaka
+     hour, Dhaka calendar day number, floor-minutes between two epochs.
+ [ ] src/features.js: every built-in fact (account.balance, txn.hour,
+     txn.geo_is_home, txn.amount_pct_of_monthly_avg, counterparty.is_new,
+     counterparty.first_seen_days, counterparty.confirmed_fraud,
+     counterparty.mins_since_beneficiary_add).
+ [ ] Every f.* feature in the keyword table, including the families
+     f.failed_logins_{20,30,45,60}m, f.out_count_{10,15,20,25,30}m,
+     f.out_sum_{15,30,60,90}m. Each with: event types that count, key
+     shared with the current event, window [t-W,t] inclusive, whether the
+     current event counts, empty value (0 or missing).
+ [ ] event.<path> lookup (dotted path, null/absent = missing, "" is
+     present).
+ [ ] src/evaluator.js: all operators with strict typing; all/any/not;
+     priority ascending then id by code point; enabled=false skipped;
+     stop handling; matched ids in evaluation order; set of keywords read
+     by ENABLED rules; resolveOutcome (ASSUMPTION D2).
+ [ ] 80+ unit tests, including every window boundary (exactly t-W and
+     t-W-1 second, exactly t).
+PROMPT
+----- PROMPT START -----
+Implement src/timeutil.js, src/features.js and src/evaluator.js per
+docs/INTERFACES.md and the attached Rule Language (sections 1.3-1.6 and
+the whole keyword table). Rules:
+FEATURES: implement every keyword of the table exactly as defined. For
+each feature honour: (a) which event types count; (b) the key that must
+equal the current event's value (account_id, customer.id, card_id,
+device_id, counterparty.account_id) - if the CURRENT event has no value
+there the feature is missing (null), a past event with no value there
+never counts; (c) window [t-W, t] with both ends included, where t is
+the current event's ts; (d) whether the current event itself counts
+("also counts if it qualifies" vs "does not count"); (e) the empty value
+(0 for counts and sums, missing for max/last/mins_since). Distinct-value
+counts treat values of different types as different. History comes in as
+an array of processed records (see INTERFACES.md); never include lost,
+invalid, duplicate or given-up events (the caller guarantees that).
+Built-in facts: account.balance = available balance just before this
+event (money-out only); txn.hour = Dhaka hour 0-23 (money-out only);
+txn.geo_is_home = geo === customer.home_geo (money-out events carrying a
+geo, else missing); txn.amount_pct_of_monthly_avg = floor(amount*100 /
+max(1, avg_monthly_out)) using integer math; counterparty.* only on
+TRANSFER (else missing); first_seen_days = Dhaka calendar days between
+the event's Dhaka date and first_seen, missing if null;
+mins_since_beneficiary_add = floored minutes since the customer's latest
+earlier BENEFICIARY_ADD whose beneficiary.account_id equals
+counterparty.account_id, missing if none; confirmed_fraud from ctx.
+Anything not in the table resolves to missing.
+EVALUATOR: operators eq, neq, gt, gte, lt, lte, in, not_in, contains_any,
+is_missing. For every operator except is_missing the leaf is false when
+the fact is missing, null or of an unaccepted type (neq and not_in
+included). Types strict: a boolean is not a number; "7000" is not 7000;
+in/not_in elements of another type never equal; contains_any only on
+strings, NFC + lower-case both sides, empty array false, empty-string
+element matches any present string; empty all = true, empty any = false,
+not inverts the child. Sort enabled rules by priority asc then id
+(code-point order); evaluate; collect matched ids in order; stop on a
+matched stop rule. Also return the set of ALL keywords read by every
+enabled rule of the ruleset (walk the whole condition tree, including
+inside not), whether or not the rule was evaluated. Implement
+resolveOutcome(matchedRules, ruleset) as ONE function with an
+"ASSUMPTION D2" comment: last matched rule decides decision and freeze;
+reason_codes = deduped reasons of matched rules in order without NONE,
+or ["NONE"], or the default reason when nothing matched; decision =
+default.decision when nothing matched.
+TESTS: write 80+ node:test cases: each feature with a hand-built history
+(boundary at t-W, t-W-1s, t), current-event counting, empty values,
+distinct counts with mixed types, Dhaka midnight crossings, strict typing
+cases (neq on missing, not wrapping a false leaf, boolean vs number),
+priority ties, stop flag, disabled rules, and the Night 0 seq 6 example
+(facts must equal f.mins_since_sim_swap=15, counterparty.is_new=true,
+f.out_count_10m=0, f.failed_logins_45m=2).
+----- PROMPT END -----
+COMMITS
+  git add src/timeutil.js test/timeutil.test.js
+  git commit -m "feat(time): add dhaka time helpers"
+  git add src/features.js test/features.builtin.test.js
+  git commit -m "feat(features): add built-in facts"
+  git commit -m "feat(features): add count and sum features with windows"       # after git add
+  git commit -m "feat(features): add distinct, max, last and minutes-since features"
+  git add src/evaluator.js test/evaluator.test.js
+  git commit -m "feat(evaluator): add operators with strict typing"
+  git commit -m "feat(evaluator): add rule ordering, stop flag and outcome resolution"
+  git commit -m "test(features): cover window boundaries and night 0 facts"
+  (each commit: git add the files first; then git pull --rebase origin main && git push origin main)
+DONE-WHEN: all tests green and the Night 0 seq 6 facts match exactly.
+
+---------------------------------------------------------------------
+STAGE 6 - RULE COMPILER (6:45-8:00)   Owner: Atul
+---------------------------------------------------------------------
+TO-DO
+ [ ] src/keywords.js: the complete keyword whitelist (event types, event
+     fields, built-ins, every f.* incl. window families), with type
+     hints, plus the "plain name" phrase for each (from the table).
+ [ ] src/compiler.js: deterministic parser for the desk's conventions
+     (Rule Language 1.7).
+ [ ] LLM fallback with strict JSON output, whitelist validation, cache by
+     text hash, 5 s timeout, parallel per rule.
+ [ ] CompileError only when truly impossible -> 422.
+ [ ] A text that names something the table does not define compiles to a
+     leaf on a missing fact (use a keyword that is not in the table,
+     e.g. "unknown.<hash>", which resolves to missing). Never invent.
+ [ ] Tests: the Night 0 texts (R-1 and both R-2 rules) and 30+ written
+     variants.
+PROMPT
+----- PROMPT START -----
+Implement src/keywords.js and src/compiler.js. Input: a ruleset {version,
+default, rules:[{id, priority, enabled, text}]}. Output: compiled
+ruleset per Rule Language section 1.1 (condition tree of fact/op/value,
+all, any, not; then {decision, reason, freeze}; stop). Do not validate the
+ruleset shape (graders always send well-formed rulesets) but never crash.
+PARSER CONVENTIONS to implement (section 1.7): numbers are digits exactly
+(also negative); open text values are in double quotes and kept exactly;
+published enums may be said in plain words that fit exactly one value
+("sent by RTGS", "elderly customers", "aged 60 or more" = "60+",
+"online"/"at a point of sale" for entry modes, "fraud"/"legitimate" for
+verdicts); booleans true/false; null; type mentions ("the number 1",
+"the string \"7000\""). Boundaries: "X or more"/"at least X" = gte, "more
+than X" = gt, "X or less"/"no more than X" = lte, "less than X" = lt.
+"is not equal to"/"is something other than" = neq; "is one of" = in, "is
+none of" = not_in (also for one element); "contains any of these,
+ignoring case: ..." = contains_any; "is missing or null" = is_missing;
+"it is not the case that ..." = not over the whole group. Grouping:
+"both ... and", "either ... or", "all of these: ...", "any one of these:
+...", spoken lists ("three things: ...", "when three things come
+together"); an empty list or group is said with what it gives. Outcome
+words: "approve it", "hold it (for the analysts)", "decline it"; reasons
+"as an account takeover", "as mule activity", "as a social engineering
+scam", "as card testing", "as a dormant reactivation", "with no fraud
+reason"; "and freeze the account" = freeze true (absent = false); "and
+don't check any further rules" = stop true; "and keep checking the rest"
+= stop false. The outcome can come first or last, in one or two
+sentences. NAMES: every fact is named by meaning, never by code; map each
+phrase to exactly one keyword of the table with the plain names and the
+windows ("the number of outgoing payments (transfers, MFS cash-outs, card
+payments or bill payments) from the same account in the 10 minutes before
+this one" = f.out_count_10m). If a phrase names something the table does
+not define (a risk score, a window the table has no feature for), compile
+that leaf against a keyword that resolves to missing - never compute it.
+ARCHITECTURE: (1) deterministic tokenizer+parser first; (2) if any part is
+unresolved or ambiguous, call the LLM fallback with: the keyword table,
+section 1.7, the compiled-rule JSON schema, 6 worked examples (Night 0
+texts), temperature 0, JSON only; (3) validate every compiled rule: only
+whitelisted keywords, ops valid for the value type, nesting <=5, schema
+exact; if invalid retry once, then throw CompileError; (4) cache by sha256
+of the text; (5) compile all rules in parallel with Promise.all; total
+budget 6 s. API key and model from process.env (LLM_API_KEY, LLM_MODEL);
+if no key is set the parser must still work alone.
+TESTS: the three Night 0 texts must compile to exactly the JSON shown in
+Rule Language section 1.7; add 30 more variants you write yourself with
+different wording order, nesting depth, list/empty-list phrases, type
+mentions, negation, and outcome-first/last forms.
+----- PROMPT END -----
+COMMITS
+  git add src/keywords.js
+  git commit -m "feat(keywords): add keyword whitelist and plain names"
+  git add src/compiler.js test/compiler.night0.test.js
+  git commit -m "feat(compiler): parse conditions, operators and values"
+  git commit -m "feat(compiler): parse outcomes, freeze and stop flags"           # after git add
+  git commit -m "feat(compiler): add llm fallback with validation and cache"
+  git add test/compiler.variants.test.js
+  git commit -m "test(compiler): add spoken variants"
+  (each: git pull --rebase origin main && git push origin main)
+DONE-WHEN: Night 0 R-1 and R-2 compile to the documented JSON; no test
+needs the LLM, except the ones tagged "llm".
+
+---------------------------------------------------------------------
+STAGE 7 - PIPELINE, LEDGER, HOLDS, VERDICTS (7:30-8:15)   Owner: Sajib
+---------------------------------------------------------------------
+TO-DO
+ [ ] src/pipeline.js: the 7 steps exactly; accounts with balance,
+     reserved, frozen; available = balance - reserved.
+ [ ] Money-in credits always (also into frozen accounts).
+ [ ] Hold capacity per Dhaka clock hour of the held event; only final
+     HOLDs consume it; never refunded.
+ [ ] ANALYST_VERDICT per section 10.4; confirmed-fraud payee set.
+ [ ] SESSION_START: compile ruleset (422 on CompileError, taking the
+     seq; failed start = no rules, default applies); RULES_UPDATE
+     replaces rules (422 keeps the old ones).
+ [ ] Build facts via features.factsFor(readKeywords...), explanation
+     string, balance_after.
+ [ ] Add each processed (non-duplicate, valid) event to history, with
+     its response, in seq order.
+PROMPT
+----- PROMPT START -----
+Implement src/pipeline.js and plug compiler, features and evaluator into
+src/session.js per docs/INTERFACES.md. Follow statement sections 8-10
+exactly: (1) money-in: credit, APPROVE ["NONE"], matched_rules [], no
+rules, balance_after; (2) frozen account -> DECLINE ["ACCOUNT_FROZEN"],
+matched_rules [], actions []; (3) available balance < amount -> DECLINE
+["INSUFFICIENT_FUNDS"]; (4) evaluate the live compiled ruleset, with
+facts for the current event computed from history; (5) final HOLD and the
+hold count for this Dhaka hour of the event >= hold_capacity_per_hour ->
+decision APPROVE, reason_codes ["HOLD_CAPACITY_EXCEEDED"], matched_rules
+unchanged, and do not count a hold; (6) final DECLINE with any matched
+DECLINE rule freeze=true -> actions [{"type":"FREEZE","account_id":...}]
+and freeze; (7) apply the effect (APPROVE debits and credits an internal
+receiver immediately; HOLD reserves; DECLINE nothing), set balance_after =
+available balance of account_id after the event, store the response.
+Responses of steps 2-3 have matched_rules [] and actions []. Always
+include "facts" (for events that reached the engine, i.e. steps 4+) and a
+faithful "explanation" on every money event. ANALYST_VERDICT: find the
+stored response of ref_seq; only if its decision was HOLD and the hold is
+open: FRAUD -> release reserved amount; LEGIT -> capture (and credit the
+receiver for INTERNAL transfers). FRAUD on a TRANSFER adds its
+counterparty.account_id to the confirmed-fraud set (idempotent). Verdict
+events return the plain ACK. SESSION_START/RULES_UPDATE compile via
+compiler.compile; CompileError -> 422 {"error":"COMPILATION_FAILED"} that
+still consumes the seq and is stored (a duplicate gets the same 422);
+failed SESSION_START leaves the session without rules (engine events then
+get the default of... NOTE: with no ruleset every event reaching the
+engine gets the ruleset's default; use APPROVE/NONE if no default is
+available) while a failed RULES_UPDATE keeps the previous rules. A
+RULES_UPDATE never changes decisions already made. Only valid
+non-duplicate processed events enter history. Write integration tests
+using fixtures/night0.json replayed through the real code. Keep each
+function small.
+----- PROMPT END -----
+COMMITS
+  git add src/pipeline.js
+  git commit -m "feat(pipeline): add money-in, frozen and funds steps"
+  git commit -m "feat(pipeline): integrate rule engine, hold capacity and freeze"
+  git commit -m "feat(pipeline): add ledger effects and balance_after"
+  git commit -m "feat(verdict): handle analyst verdicts and confirmed fraud payees"
+  git add src/session.js
+  git commit -m "feat(session): compile rulesets with 422 handling and rule updates"
+  git add test/pipeline.test.js
+  git commit -m "test(pipeline): add night 0 integration tests"
+  (each: git add the files first; git pull --rebase origin main && git push origin main)
+DONE-WHEN: tools/replay.js against local server matches ALL of Night 0.
+
+---------------------------------------------------------------------
+STAGE 8 - REPLAY HARNESS AND CHAOS TESTS (6:40-8:30)   Owner: Ifat
+---------------------------------------------------------------------
+TO-DO
+ [ ] tools/replay.js: replay fixtures/night0.json respecting waves; diff
+     status and every body field except "explanation".
+ [ ] tools/chaos.js: generator of synthetic nights + scenarios:
+     out-of-order waves, duplicates (identical and different payload),
+     dropped seq with late copy >=4 s later, 30-request rush on one
+     account, 20 parallel sessions, all error codes then the valid event
+     with the same seq.
+ [ ] tools/loadgen.js: response time stats (p50, p95, max) - everything
+     must stay far below 8 s.
+ [ ] Run against LOCAL first, then LIVE after every deploy.
+PROMPT
+----- PROMPT START -----
+Write tools/replay.js, tools/chaos.js, tools/loadgen.js (Node 18+, built-in
+fetch only). replay.js: read fixtures/night0.json; send deliveries in the
+order of the file; a wave {kind:"ooo", order:[4,3]} means: send those seqs
+concurrently in that order with 20-100 ms stagger and wait for all;
+otherwise send one at a time and wait. BASE_URL from env. Compare status
+and body with the expected values: deep-equal all fields except
+"explanation"; for "facts" compare key by key; print a readable diff and
+exit 1 on any mismatch. chaos.js: build random but valid synthetic nights
+from the schemas of statement section 7 (several accounts and customers,
+all event types, INTERNAL and external transfers, rules updates), then run
+these scenarios and check the invariants: (a) out-of-order waves of up to
+6 events with <=100 ms stagger; (b) the same seq twice - identical payload
+(including while the original is still waiting) must return the identical
+body; different payload must return 409 PAYLOAD_MISMATCH; (c) a dropped
+seq: never send it, expect the following events to be answered after about
+gap_timeout_ms and a late copy 4+ s later to get 409 STALE_SEQ; (d) 30
+simultaneous money-out requests on one account with a small balance: the
+sum of approved debits plus holds must never exceed the opening balance
+(use the balance_after values to verify); (e) 20 sessions in parallel
+reusing the same account ids and seq numbers must never interfere;
+(f) every error code, followed by the valid event with the same seq.
+loadgen.js: concurrent traffic with p50/p95/max latency and a failure
+count. Make the output short and clear and exit non-zero on violations.
+----- PROMPT END -----
+COMMITS
+  git add tools/replay.js
+  git commit -m "feat(tools): add night 0 replay harness"
+  git add tools/chaos.js
+  git commit -m "test(tools): add chaos scenarios for ordering and duplicates"
+  git commit -m "test(tools): add concurrency and isolation scenarios"
+  git add tools/loadgen.js
+  git commit -m "test(tools): add latency load generator"
+  (each: git pull --rebase origin main && git push origin main)
+
+---------------------------------------------------------------------
+STAGE 9 - INTEGRATION (8:00-8:30)   Owner: everyone, Sajib leads
+---------------------------------------------------------------------
+TO-DO
+ [ ] git pull on everyone's machine; npm install; npm test.
+ [ ] Run: node tools/replay.js against local -> must be 100% identical.
+ [ ] Deploy to the live URL; run replay against LIVE.
+ [ ] Run chaos.js and loadgen.js local and live; fix every violation by
+     the file owner, smallest possible change.
+ [ ] Turn on the LLM fallback with the real key in the hosting env vars;
+     confirm cold-path compile time stays below 6 s.
+PROMPT (use the emergency prompt in Stage 13 for each failure)
+COMMITS
+  git commit -m "fix(<module>): <what was wrong>"   per fix, small and separate
+  git commit -m "chore(deploy): configure llm environment variables"   (config file only, no secrets)
+
+---------------------------------------------------------------------
+STAGE 10 - AUDIT AND COMPILER STRESS (8:30-9:00)
+---------------------------------------------------------------------
+Owners: Sifat audits Sajib + Atul; Atul audits Sifat; Ifat runs
+regression after every fix.
+TO-DO
+ [ ] Cross-audit each module against the documents (prompt below).
+ [ ] Atul: 60 spoken variants for the compiler (prompt below).
+ [ ] Only real, spec-backed defects are fixed. No new features.
+AUDIT PROMPT
+----- PROMPT START -----
+Act as the grader's author. Audit the attached code (modules: <names>)
+line by line against the Problem Statement and Rule Language. Output a
+table: requirement | implemented? | file:line | risk. Check especially:
+pipeline order and reason codes; HOLD capacity by Dhaka hour of the
+event; verdict semantics (open holds only, confirmed fraud); history
+definition (what is and is not in it); every window boundary and current-
+event counting rule per feature; strict typing and missing facts; the
+facts object (all enabled rules, null for missing, no event.* keys);
+priority and tie ordering; duplicate vs STALE_SEQ vs PAYLOAD_MISMATCH;
+422 behaviour after failed SESSION_START and RULES_UPDATE; 400s that must
+not consume the seq; 8 s limit. List only REAL defects with a minimal
+patch each, ordered by how many scored checks they affect.
+----- PROMPT END -----
+COMPILER STRESS PROMPT
+----- PROMPT START -----
+Write 60 different spoken rules in the exact style of Rule Language
+section 1.7, covering every keyword family (event fields, built-ins and
+every f.* feature), every operator, nesting up to 5 levels, boundary
+words, lists (one of, none of, contains any ignoring case, empty lists),
+"the number 1" / "the string \"7000\"" mentions, a single negation over a
+group, outcome-first and outcome-last forms, freeze and stop variants. For
+each, derive the expected compiled JSON by hand from the keyword table,
+run compiler.compile, and report every mismatch with cause and fix. Fix
+systematic problems in the deterministic parser first; use the LLM path
+only for what is truly irregular. Add the passing cases to
+test/compiler.variants.test.js.
+----- PROMPT END -----
+COMMITS
+  git commit -m "fix(<module>): <audit finding>"        one finding per commit
+  git commit -m "test(compiler): add 60 stress variants"
+  git commit -m "perf(session): reduce per-request overhead"   (only if measured)
+
+---------------------------------------------------------------------
+STAGE 11 - CODE FREEZE, FINAL DEPLOY, README, VIDEO (9:00-9:20)
+---------------------------------------------------------------------
+Owner: Ifat (deploy, README, video); everyone stops coding.
+TO-DO
+ [ ] 9:00 announce CODE FREEZE. Only critical fixes from now on.
+ [ ] git status clean; everything pushed; note the latest commit hash.
+ [ ] Final deploy of exactly that commit; run replay + chaos against LIVE.
+ [ ] Confirm: /health 200, one always-on instance, env vars set,
+     response times well under 8 s.
+ [ ] README.md (template below), then commit and push.
+ [ ] Record a 3-5 minute screen video (script below) and upload it (the
+     form tells where; a link in a public/unlisted channel is typical).
+README TEMPLATE (fill it in; Ifat)
+  # Night Watch - Byte_Mafias
+  Overview | Architecture (modules and flow) | How to run (npm install,
+  npm start, env vars) | API (/health, /decide) | Design decisions
+  (ordering queue, idempotency, history, compiler parser + LLM fallback,
+  assumption D2) | Testing (npm test, tools/replay.js, tools/chaos.js) |
+  Deployment (live URL) | AI tools used (list every tool and what it was
+  used for) | Open-source libraries and credits | Team: Sajib, Sifat,
+  Ifat, Atul.
+VIDEO SCRIPT (about 4 minutes)
+  0:00 problem in one sentence; 0:30 architecture diagram or file tree;
+  1:00 ordering + gap timeout + idempotency demo (replay.js output);
+  1:45 pipeline + ledger + holds + freeze; 2:30 rule compiler: show a
+  spoken rule becoming JSON; 3:15 tests and chaos results; 3:45 what we
+  would improve.
+COMMITS
+  git add README.md
+  git commit -m "docs(readme): add setup, architecture, AI tools used and credits"
+  git commit -m "chore(release): freeze preliminary submission"      (only if something changed)
+  git pull --rebase origin main && git push origin main
+  git rev-parse HEAD            # write this hash in the team chat
+  git log --oneline -n 5        # screenshot for safety
+Repo visibility: make it public (GitHub > Settings > General > Danger
+zone > Change visibility) or share it with the organiser account named on
+the form.
+
+---------------------------------------------------------------------
+STAGE 12 - SUBMIT (9:20-9:30)   Owner: team leader
+---------------------------------------------------------------------
+TO-DO
+ [ ] Open the submission form. Paste: base URL (HTTPS, no trailing path
+     problems), GitHub repository link, explanation video link.
+ [ ] Re-open the three links in a private window to confirm they work.
+ [ ] Submit. Screenshot the confirmation.
+ [ ] After submitting: NO commits, NO redeploys, NO env changes. Keep the
+     service up until 12 Dec, 10:00 PM. Check /health every few hours.
+ [ ] 9:30-10:00 is buffer only for portal or internet trouble.
+
+---------------------------------------------------------------------
+STAGE 13 - EMERGENCY PROMPT (use anytime something breaks)
+---------------------------------------------------------------------
+----- PROMPT START -----
+Something is broken. Symptom: <describe>. Expected per the attached
+documents (cite the section): <paste>. Actual request, response, status:
+<paste>. Logs: <paste>. Give the most likely root cause first, then the
+smallest possible fix (no refactor, no new behaviour), then a replay.js or
+curl case that proves it is fixed. Do not touch unrelated code.
+----- PROMPT END -----
+Emergency commit: git commit -m "fix(<module>): <symptom fixed>"
+If the live service fails near the deadline: redeploy the last commit
+that passed replay.js; do NOT push untested changes.
+
+
+6. SPEC TRAPS CHECKLIST (tick before freezing)
+---------------------------------------------------------------------
+ [ ] Pipeline order 1-7, system reason codes exactly as spelled.
+ [ ] Step 5 keeps matched_rules; steps 2-3 have matched_rules [] and
+     actions [].
+ [ ] Only final HOLDs use hold capacity; capacity is per Dhaka hour of the
+     held event and is never returned.
+ [ ] Verdict acts only on an OPEN hold; FRAUD on TRANSFER marks the payee.
+ [ ] History excludes lost/invalid/duplicate/given-up events and includes
+     non-money events; features see events from before a RULES_UPDATE.
+ [ ] Windows inclusive at both ends; current-event counting per feature;
+     floored minutes; empty values (0 vs missing).
+ [ ] Strict typing; neq and not_in are false on missing facts.
+ [ ] facts = every keyword read by an ENABLED rule (evaluated or not);
+     null for missing; no event.* keys.
+ [ ] Non-money events: exact plain ACK. Money events: balance_after +
+     explanation.
+ [ ] Duplicate returns the FIRST response even after rules changed.
+ [ ] 400 never consumes a seq; 422 does; 422 only for SESSION_START and
+     RULES_UPDATE.
+ [ ] One process, one instance, always on, no secrets in the repo.
+ [ ] Every request < 8 s even when compiling or waiting for a gap.
+ [ ] D2 assumption isolated in one function and documented.
+=====================================================================
+END OF PLAYBOOK
+=====================================================================

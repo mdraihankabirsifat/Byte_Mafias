@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: byte-mafias-night-watch
+    runtime: node
+    branch: main
+    rootDir: night-watch
+    region: singapore
+    plan: 0.5c-512mb
+    numInstances: 1
+    autoDeployTrigger: "off"
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health

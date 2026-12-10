@@ -4,9 +4,9 @@ const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const base = () => (process.env.BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
 
-async function send(event) {
+async function send(event, baseUrl = base()) {
   const started = performance.now();
-  const response = await fetch(base() + '/decide', {
+  const response = await fetch(baseUrl + '/decide', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: typeof event === 'string' ? event : JSON.stringify(event),

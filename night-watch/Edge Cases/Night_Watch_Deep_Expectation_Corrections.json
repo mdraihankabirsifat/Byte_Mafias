@@ -1,0 +1,66 @@
+{
+  "DEEP-OUTGOING-FAMILY-COUNTS-SUMS-AND-INCLUSION": {
+    "2": { "facts": {"f.bills_20m": 0, "f.out_cnt_60m": 0, "f.out_count_10m": 0, "f.out_count_15m": 0, "f.out_count_20m": 0, "f.out_count_25m": 0, "f.out_count_30m": 0, "f.out_sum_15m": 0, "f.out_sum_30m": 0, "f.out_sum_60m": 0, "f.out_sum_90m": 0, "f.out_sum_30m_inc": 100} },
+    "3": { "facts": {"f.bills_20m": 0, "f.out_cnt_60m": 1, "f.out_count_10m": 1, "f.out_count_15m": 1, "f.out_count_20m": 1, "f.out_count_25m": 1, "f.out_count_30m": 1, "f.out_sum_15m": 100, "f.out_sum_30m": 100, "f.out_sum_60m": 100, "f.out_sum_90m": 100, "f.out_sum_30m_inc": 150} },
+    "4": { "facts": {"f.bills_20m": 0, "f.out_cnt_60m": 2, "f.out_count_10m": 2, "f.out_count_15m": 2, "f.out_count_20m": 2, "f.out_count_25m": 2, "f.out_count_30m": 2, "f.out_sum_15m": 150, "f.out_sum_30m": 150, "f.out_sum_60m": 150, "f.out_sum_90m": 150, "f.out_sum_30m_inc": 175} },
+    "5": { "facts": {"f.bills_20m": 0, "f.out_cnt_60m": 3, "f.out_count_10m": 3, "f.out_count_15m": 3, "f.out_count_20m": 3, "f.out_count_25m": 3, "f.out_count_30m": 3, "f.out_sum_15m": 175, "f.out_sum_30m": 175, "f.out_sum_60m": 175, "f.out_sum_90m": 175, "f.out_sum_30m_inc": 185} }
+  },
+  "DEEP-CARD-FEATURES-SAME-CARD-AND-CURRENT-EVENT": {
+    "2": { "facts": {"f.card_max_120m": 50, "f.card_max_30m": null, "f.card_30m": 0, "f.card_cnt_5m": 0, "f.card_count_10m": 0, "f.card_txn_15m": 0, "f.small_card_10m": 0} },
+    "3": { "facts": {"f.card_max_120m": 5000, "f.card_max_30m": null, "f.card_30m": 0, "f.card_cnt_5m": 0, "f.card_count_10m": 0, "f.card_txn_15m": 0, "f.small_card_10m": 0} },
+    "4": { "facts": {"f.card_max_120m": 100, "f.card_max_30m": 50, "f.card_30m": 1, "f.card_cnt_5m": 1, "f.card_count_10m": 1, "f.card_txn_15m": 1, "f.small_card_10m": 1} }
+  },
+  "DEEP-CASHOUT-AGENT-DISTINCT-COUNT-MAX": {
+    "2": { "facts": {"f.agents_90m": 1, "f.cash_count_60m": 0, "f.cash_max_45m": null, "f.cashouts_10m": 0} },
+    "3": { "facts": {"f.agents_90m": 2, "f.cash_count_60m": 1, "f.cash_max_45m": 100, "f.cashouts_10m": 1} },
+    "4": { "facts": {"f.agents_90m": 2, "f.cash_count_60m": 2, "f.cash_max_45m": 300, "f.cashouts_10m": 2} }
+  },
+  "DEEP-PAYEE-SENDER-DISTINCTNESS-AND-CURRENT-INCLUSION": {
+    "2": { "facts": {"f.cp_senders_30m": 1, "f.payers_60m": 0, "f.senders_15m": 1, "f.senders_to_cp_60m": 1} },
+    "3": { "facts": {"f.cp_senders_30m": 2, "f.payers_60m": 1, "f.senders_15m": 2, "f.senders_to_cp_60m": 2} },
+    "4": { "facts": {"f.cp_senders_30m": 2, "f.payers_60m": 2, "f.senders_15m": 2, "f.senders_to_cp_60m": 2} }
+  },
+  "DEEP-DEVICE-CUSTOMER-AND-OPTIONAL-HISTORY-FIELDS": {
+    "4": { "facts": {"f.dev_big_60m": 0, "f.dev_fail_30m": 2, "f.dev_people_60m": 2, "f.devices_60m": 1, "f.cust_amt_60m": 50} },
+    "5": { "facts": {"f.dev_big_60m": 1, "f.dev_fail_30m": 2, "f.dev_people_60m": 2, "f.devices_60m": 1, "f.cust_amt_60m": 20} }
+  },
+  "DEEP-LAST-VALUE-NULL-AND-MINUTES-SINCE": {
+    "2": { "facts": {"f.last_memo": null, "f.last_out_memo": null, "f.last_reset_method": null, "f.mins_since_device_change": null, "f.mins_since_fail": null, "f.mins_since_login": null, "f.mins_since_out": null, "f.mins_since_reset": null, "f.mins_since_sim_swap": null, "f.new_device": null} },
+    "8": { "facts": {"f.last_memo": "old", "f.last_out_memo": "old", "f.last_reset_method": "SMS_OTP", "f.mins_since_device_change": 4, "f.mins_since_fail": 2, "f.mins_since_login": 1, "f.mins_since_out": 6, "f.mins_since_reset": 5, "f.mins_since_sim_swap": 3, "f.new_device": "D-NEW"} },
+    "9": { "facts": {"f.last_memo": "old", "f.last_out_memo": "cash", "f.last_reset_method": "SMS_OTP", "f.mins_since_device_change": 5, "f.mins_since_fail": 3, "f.mins_since_login": 2, "f.mins_since_out": 1, "f.mins_since_reset": 6, "f.mins_since_sim_swap": 4, "f.new_device": "D-NEW"} },
+    "10": { "facts": {"f.last_memo": null, "f.last_out_memo": null, "f.last_reset_method": "SMS_OTP", "f.mins_since_device_change": 6, "f.mins_since_fail": 4, "f.mins_since_login": 3, "f.mins_since_out": 1, "f.mins_since_reset": 7, "f.mins_since_sim_swap": 5, "f.new_device": "D-NEW"} }
+  },
+  "DEEP-NEW-PAYEE-SUM-AND-EARLIER-TRANSFER-MAX": {
+    "2": { "facts": {"f.out_new_sum_90m": 0, "f.tr_max_60m": null} },
+    "3": { "facts": {"f.out_new_sum_90m": 500, "f.tr_max_60m": 500} }
+  },
+  "DEEP-WINDOW-INCLUSIVE-BOUNDARY-AND-RECEIVED-AT-IGNORED": {
+    "2": { "facts": {"f.out_count_10m": 0} },
+    "3": {
+      "decision": "HOLD",
+      "reason_codes": [
+        "MULE_ACTIVITY"
+      ],
+      "matched_rules": [
+        "R-WINDOW-10"
+      ],
+      "facts": {
+        "f.out_count_10m": 1
+      }
+    }
+  },
+  "DEEP-VERDICT-NOOP-APPROVED-NONMONEY-FUTURE-REPEAT": {
+    "2": {
+      "matched_rules": []
+    }
+  },
+  "DEEP-DECLINE-NO-LEDGER-EFFECT-AVAILABLE-BALANCE": {
+    "3": {
+      "decision": "APPROVE",
+      "reason_codes": [
+        "NONE"
+      ],
+      "matched_rules": []
+    }
+  }
+}

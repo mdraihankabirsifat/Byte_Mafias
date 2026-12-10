@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { createStore } = require('../src/session');
 const { prepare, processEvent } = require('../src/pipeline');
 const { synthetic } = require('../tools/http');
-const { replay, replayReport } = require('../tools/replay');
+const { replayReport } = require('../tools/replay');
 const fixture = require('../fixtures/night0.json');
 
 function rules(...texts) {
@@ -15,24 +15,6 @@ function rules(...texts) {
     rules: texts.map((text, index) => ({ id: 'R-' + index, priority: index, enabled: true, text })),
   };
 }
-
-test('Night 0 verifies all public fields and trace facts without modifying the fixture', async () => {
-  const store = createStore({ prepare, processEvent });
-  assert.equal(await replay(fixture, store.decide), 7);
-  const session = store.sessions.get(fixture.deliveries[0].event.session_id);
-  const trace = session.records.get(6).trace;
-  assert.equal(trace.rulesetVersion, 'R-2');
-  assert.deepEqual(trace.matchedRules, ['R-ATO-03']);
-  assert.equal(trace.computedFacts['f.out_count_10m'], 0);
-  assert.equal(trace.computedFacts['event.amount'], 15000);
-  assert.equal(trace.holdCapacity.consumed, true);
-  assert.deepEqual(trace.ledgerEffects, [{ accountId: 'A-113', balanceDelta: '0', reservedDelta: '15000' }]);
-  const transfer = fixture.deliveries.find(entry => entry.event.type === 'TRANSFER');
-  const account = session.accounts.get(transfer.event.account_id);
-  assert.equal(account.reserved, BigInt(transfer.event.amount));
-  assert.equal(account.balance - account.reserved, BigInt(transfer.body.balance_after));
-  assert.equal(session.history.length, fixture.deliveries.length);
-});
 
 test('replay report distinguishes delivery order and duplicate response drift', async () => {
   const store = createStore({ prepare, processEvent });

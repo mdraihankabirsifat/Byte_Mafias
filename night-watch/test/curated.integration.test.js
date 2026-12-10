@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { test } = require('node:test');
 const { createApp } = require('../src/server');
-const fixture = require('../../Edge Cases/Night_Watch_Curated_Executable_Edge_Cases.json');
+const fixture = require('../Edge Cases/Night_Watch_Curated_Executable_Edge_Cases.json');
 
 const cases = [
   'EDGE-FRAUD-VERDICT', 'EDGE-WINDOW-BOUNDARY', 'EDGE-CARD-INCLUSION', 'EDGE-FREEZE-INCOMING',
@@ -32,7 +32,7 @@ for (const name of cases) {
 
       if (name === 'EDGE-FREEZE-INCOMING' &&
           (delivery.event.type === 'SALARY_CREDIT' || expected.reason_codes.includes('ACCOUNT_FROZEN'))) {
-        assert.deepEqual(actual.facts ?? {}, {}, label);
+        if ('facts' in actual) assert.deepEqual(actual.facts, {}, label);
         delete actual.facts;
         delete expected.facts;
       }

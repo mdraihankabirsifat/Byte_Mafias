@@ -47,10 +47,11 @@ The compiler tries its deterministic parser before calling the optional model. I
 
 ## Verification
 
-Run the HTTP tools with the server running in a separate terminal.
+`npm test` runs the given Night 0 cases first, then the tracked fixtures in `night-watch/Edge Cases/`, then the remaining unit and integration tests. It starts temporary HTTP servers where needed. The repository-root `Edge Cases/` folder is an ignored local copy.
+
+Run the standalone HTTP tools with the server running in a separate terminal.
 
 ```sh
-npm test
 node tools/replay.js
 node tools/chaos.js
 node tools/loadgen.js
@@ -59,6 +60,17 @@ node tools/loadgen.js
 Tests cover spoken-rule variants, both Night 0 rulesets, ledger behavior, feature windows, validation and HTTP. Replay uses a fresh session ID and compares the seven fixture responses, excluding explanation text. It then checks the first money response on duplicate delivery, including the original explanation. Use `node tools/replay.js --json` to emit one machine-readable report. A failed check sets a nonzero exit code in either mode.
 
 Chaos exercises out-of-order delivery, a dropped sequence, duplicates, a 30-payment race and 20 isolated sessions. Load reports request count, failures, p50, p95 and maximum latency. See the [grader audit](docs/AUDIT.md) and [follow-up audit](docs/FOLLOW_UP_AUDIT.md).
+
+### Replay the deep edge cases
+
+Run these commands from `night-watch/` while the server is running.
+
+```powershell
+node tools/replay.js --fixture "Edge Cases/Night_Watch_Deep_Edge_Cases.json" --allow-optional-facts
+node tools/replay.js --fixture "Edge Cases/Night_Watch_Deep_Edge_Cases.json" --expectations "Edge Cases/Night_Watch_Deep_Expectation_Corrections.json" --allow-optional-facts
+```
+
+The first command checks the supplied expectations. The second applies the companion corrections in memory. The corrections add enabled-rule facts to 22 replies, apply the supplied window rule at sequence 3, remove an unmatched rule ID from a transfer before the fraud verdict, and apply the default approval when a rule requires balance 100 and the actual balance is 1,000. The optional-facts flag accepts the official equivalence between omitted facts and an empty object on responses that skip rule evaluation.
 
 ## Deploy one instance to Render
 

@@ -56,7 +56,9 @@ node tools/chaos.js
 node tools/loadgen.js
 ```
 
-Tests cover the 60 spoken-rule variants, both Night 0 rulesets, ledger behavior, feature windows, validation and HTTP. Replay uses a fresh session ID and compares the seven fixture responses, excluding explanation text. Chaos exercises out-of-order delivery, a dropped sequence, duplicates, a 30-payment race and 20 isolated sessions. Load reports request count, failures, p50, p95 and maximum latency. See the [audit](docs/AUDIT.md).
+Tests cover spoken-rule variants, both Night 0 rulesets, ledger behavior, feature windows, validation and HTTP. Replay uses a fresh session ID and compares the seven fixture responses, excluding explanation text. It then checks the first money response on duplicate delivery, including the original explanation. Use `node tools/replay.js --json` to emit one machine-readable report. A failed check sets a nonzero exit code in either mode.
+
+Chaos exercises out-of-order delivery, a dropped sequence, duplicates, a 30-payment race and 20 isolated sessions. Load reports request count, failures, p50, p95 and maximum latency. See the [grader audit](docs/AUDIT.md) and [follow-up audit](docs/FOLLOW_UP_AUDIT.md).
 
 ## Deploy one instance to Render
 

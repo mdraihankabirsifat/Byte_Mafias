@@ -11,26 +11,36 @@ function comparable(body) {
   return graded;
 }
 
-async function replay(night = fixture, deliver = send) {
-  let checked = 0;
-  const failures = [];
+async function replayReport(night = fixture, deliver = send) {
+  const checks = [];
   const deliveredBlocks = new Set();
+  const money = night.deliveries.find(entry => 'balance_after' in entry.body);
+  let original;
 
-  async function check(entry) {
+  async function check(entry, duplicate = false) {
+    const result = { seq: entry.event.seq, duplicate, passed: false };
+    checks.push(result);
     try {
       const { status, body } = await deliver(entry.event);
-      assert.deepEqual(
-        { status, body: comparable(body) },
-        { status: entry.status, body: comparable(entry.body) },
-      );
-      if ('balance_after' in entry.body) assert.equal(typeof body.explanation, 'string');
+      result.status = status;
+      if (duplicate) {
+        assert.deepEqual({ status, body }, original);
+      } else {
+        assert.deepEqual(
+          { status, body: comparable(body) },
+          { status: entry.status, body: comparable(entry.body) },
+        );
+        if ('balance_after' in entry.body) assert.equal(typeof body.explanation, 'string');
+        if (entry === money) original = { status, body };
+      }
+      result.passed = true;
     } catch (error) {
-      failures.push('seq ' + entry.event.seq + ': ' + error.message);
+      result.error = error.message;
     }
-    checked += 1;
   }
 
   for (const entry of night.deliveries) {
+    if (entry.event.type === 'SESSION_END' && original) await check(money, true);
     if (entry.wave !== 'ooo') {
       await check(entry);
       continue;
@@ -48,15 +58,41 @@ async function replay(night = fixture, deliver = send) {
     }
     await Promise.all(requests);
   }
-  if (failures.length) throw new Error(failures.join('\n'));
-  return checked;
+  return {
+    night: night.night,
+    passed: checks.every(check => check.passed),
+    deliveries: checks.filter(check => !check.duplicate).length,
+    duplicates: checks.filter(check => check.duplicate).length,
+    checks,
+  };
+}
+
+async function replay(night = fixture, deliver = send) {
+  const report = await replayReport(night, deliver);
+  if (!report.passed) {
+    throw new Error(report.checks.filter(check => !check.passed)
+      .map(check => 'seq ' + check.seq + (check.duplicate ? ' duplicate' : '') + ': ' + check.error).join('\n'));
+  }
+  return report.deliveries;
 }
 
 if (require.main === module) {
   const session_id = 'replay-' + randomUUID();
-  replay(fixture, event => send({ ...event, session_id }))
-    .then(count => console.log('Night 0: ' + count + ' responses matched.'))
-    .catch(error => { console.error(error.message); process.exitCode = 1; });
+  const deliver = event => send({ ...event, session_id });
+  const json = process.argv.includes('--json');
+  if (json) {
+    replayReport(fixture, deliver).then(report => {
+      console.log(JSON.stringify(report, null, 2));
+      if (!report.passed) process.exitCode = 1;
+    }).catch(error => {
+      console.log(JSON.stringify({ passed: false, error: error.message }));
+      process.exitCode = 1;
+    });
+  } else {
+    replay(fixture, deliver)
+      .then(count => console.log('Night 0: ' + count + ' responses matched.'))
+      .catch(error => { console.error(error.message); process.exitCode = 1; });
+  }
 }
 
-module.exports = { replay };
+module.exports = { replay, replayReport };

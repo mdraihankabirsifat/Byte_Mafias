@@ -6,7 +6,8 @@ const { createStore } = require('./session');
 const { prepare, processEvent } = require('./pipeline');
 
 function createApp(options) {
-  const store = createStore({ prepare, processEvent, ...options });
+  const { reportInternalError = () => console.error('Night Watch: internal request failure'), ...storeOptions } = options ?? {};
+  const store = createStore({ prepare, processEvent, ...storeOptions });
   const app = express();
   app.disable('x-powered-by');
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -21,6 +22,7 @@ function createApp(options) {
       return res.status(400).json({ error: 'MALFORMED_JSON' });
     }
     const result = await store.decide(body);
+    if (result.status >= 500) reportInternalError();
     return res.status(result.status).json(result.body);
   });
   app.use((error, _req, res, next) => {
@@ -28,6 +30,7 @@ function createApp(options) {
     if (error.status >= 400 && error.status < 500) {
       return res.status(400).json({ error: 'MALFORMED_JSON' });
     }
+    reportInternalError();
     return res.status(500).json({});
   });
   return app;
@@ -35,7 +38,14 @@ function createApp(options) {
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
-  createApp().listen(port, '0.0.0.0', () => console.log(`Night Watch listening on ${port}`));
+  const server = createApp().listen(port, '0.0.0.0', error => {
+    if (error) {
+      console.error('Night Watch: unable to start the HTTP listener');
+      process.exitCode = 1;
+      return;
+    }
+    console.log('Night Watch listening on ' + server.address().port);
+  });
 }
 
 module.exports = { createApp };

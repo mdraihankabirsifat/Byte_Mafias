@@ -166,3 +166,26 @@ test('the compiler bounds a stuck fallback', async () => {
     budgetMs: 20,
   }), CompileError);
 });
+
+for (const [conditions, when] of [
+  ['the number of outgoing payments in the last 10 minutes is at least 2 and the amount is 7000',
+    all(gte('f.out_count_10m', 2), eq('event.amount', 7000))],
+  ['the number of outgoing payments in the last 10 minutes is at least 2 and the amount is at least 7000',
+    all(gte('f.out_count_10m', 2), gte('event.amount', 7000))],
+  ['the number of failed logins in the last 30 minutes is at least 2 and the memo is missing or null',
+    all(gte('f.failed_logins_30m', 2), missing('event.memo'))],
+  ['the customer segment is one of STUDENT and ELDERLY',
+    L('event.customer.segment', 'in', ['STUDENT', 'ELDERLY'])],
+]) {
+  test('preserves the scope of ' + conditions, async () => {
+    const text = 'If ' + conditions + ', hold it as mule activity. Keep checking the rest.';
+    const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+    assert.deepEqual(result.rules[0].when, when);
+  });
+}
+
+test('the deterministic compiler does not guess precedence for a bare mix of AND and OR', async () => {
+  const text = 'If the amount is 1 and the memo is "x" or the amount is 2, hold it as mule activity and keep checking the rest.';
+  const model = async () => { throw new CompileError('Ambiguous conditions'); };
+  await assert.rejects(compile(request(text), { fallback: model }), CompileError);
+});

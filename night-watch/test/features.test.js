@@ -41,6 +41,16 @@ for (const [name, recipe] of Object.entries(features)) {
     assert.equal(compute(name, [record(current)], current, { ts }),
       recipe.operation === 'sum' && recipe.includeCurrent ? current.amount * 2 : one(recipe, current));
   });
+  test(name + ' ignores other keys and unrelated event types', () => {
+    const [field, child] = recipe.key.split('.');
+    const different = {
+      ...current, [field]: child ? { ...current[field], [child]: 'unrelated' } : 'unrelated',
+    };
+    const unrelated = { ...current, type: 'SESSION_END' };
+    const history = [record(different, ts - 2), record(unrelated, ts - 1)];
+    assert.equal(compute(name, history, current, { ts }),
+      recipe.includeCurrent ? one(recipe, current) : empty(recipe));
+  });
   if (recipe.minutes !== null) {
     test(name + ' includes t-W and excludes t-W-1', () => {
       const right = ts - recipe.minutes * 60;
@@ -97,4 +107,36 @@ test('all built-ins, epoch time, and facts projection', () => {
   assert.equal(compute('event.memo', [], { ...event, memo: '' }, ctx), '');
   assert.equal(compute('account.balance', [], { ...event, type: 'SALARY_CREDIT' }, ctx), null);
   assert.equal(compute('counterparty.confirmed_fraud', [], { ...event, type: 'CARD_TXN' }, ctx), null);
+});
+
+test('published sender variants distinguish the earlier population from the current transfer', () => {
+  const current = { ...base, type: 'TRANSFER' };
+  const history = [
+    record({ ...current, account_id: 'A-2' }, ts - 15 * 60),
+    record({ ...current, account_id: 'A-3' }, ts - 20 * 60),
+    record({ ...current, account_id: 'A-4' }, ts - 45 * 60),
+    record({ ...current, counterparty: { account_id: 'X-OTHER' } }, ts - 1),
+  ];
+  assert.equal(compute('f.senders_15m', history, current, { ts }), 2);
+  assert.equal(compute('f.cp_senders_30m', history, current, { ts }), 3);
+  assert.equal(compute('f.payers_60m', history, current, { ts }), 3);
+  assert.equal(compute('f.senders_to_cp_60m', history, current, { ts }), 4);
+});
+
+test('official customer and device features use the published event types and keys', () => {
+  const current = { ...base, type: 'TRANSFER' };
+  const history = [
+    record({ ...current, amount: 10000 }, ts - 100),
+    record({ ...current, type: 'LOGIN', amount: 22 }, ts - 90),
+    record({ ...current, type: 'MFS_CASHOUT', amount: 11000 }, ts - 80),
+    record({ ...current, type: 'CARD_TXN', amount: 12000 }, ts - 70),
+    record({ ...current, type: 'LOGIN', customer: { id: 'C-2' }, amount: 10 }, ts - 60),
+    record({ ...current, type: 'TRANSFER', device_id: 'another' }, ts - 50),
+    record({ ...current, type: 'LOGIN', device_id: 'another', amount: null }, ts - 40),
+  ];
+  assert.equal(compute('f.cust_amt_60m', history, current, { ts }), 10122);
+  assert.equal(compute('f.dev_big_60m', history, current, { ts }), 2);
+  assert.equal(compute('f.dev_people_60m', history, current, { ts }), 2);
+  assert.equal(compute('f.devices_60m', history, current, { ts }), 2);
+  assert.equal(compute('f.device_customers_60m', history, current, { ts }), null);
 });

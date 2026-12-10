@@ -10,6 +10,7 @@ const cases = [
   [true, 'eq', 1, false], ['1', 'neq', 1, false], ['7', 'gt', 2, false],
   [7, 'gt', true, false], [7, 'gt', 2, true], [7, 'gte', 7, true],
   [7, 'lt', 8, true], [7, 'lte', 7, true], ['Cash', 'eq', 'cash', false],
+  [5000000000, 'gt', 4999999999, true],
   [2, 'in', [], false], [2, 'not_in', [], true], [2, 'in', ['2', 2], true],
   [2, 'not_in', ['2'], true], [false, 'in', [0, false], true],
   ['Cafe\u0301 CASH', 'contains_any', ['CAFÉ'], true],

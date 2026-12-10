@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { createStore } = require('../src/session');
 const { prepare, processEvent } = require('../src/pipeline');
 const { synthetic } = require('../tools/http');
-const { replay } = require('../tools/replay');
+const { replay, replayReport } = require('../tools/replay');
 const fixture = require('../fixtures/night0.json');
 
 function rules(...texts) {
@@ -27,6 +27,30 @@ test('Night 0 verifies all public fields and trace facts without modifying the f
   assert.equal(trace.computedFacts['event.amount'], 15000);
   assert.equal(trace.holdCapacity.consumed, true);
   assert.deepEqual(trace.ledgerEffects, [{ accountId: 'A-113', balanceDelta: '0', reservedDelta: '15000' }]);
+  const transfer = fixture.deliveries.find(entry => entry.event.type === 'TRANSFER');
+  const account = session.accounts.get(transfer.event.account_id);
+  assert.equal(account.reserved, BigInt(transfer.event.amount));
+  assert.equal(account.balance - account.reserved, BigInt(transfer.body.balance_after));
+  assert.equal(session.history.length, fixture.deliveries.length);
+});
+
+test('replay report distinguishes delivery order and duplicate response drift', async () => {
+  const store = createStore({ prepare, processEvent });
+  let transferDeliveries = 0;
+  const report = await replayReport(fixture, async event => {
+    const result = await store.decide(event);
+    if (event.type === 'TRANSFER' && ++transferDeliveries === 2) {
+      return { ...result, body: { ...result.body, explanation: 'changed' } };
+    }
+    return result;
+  });
+  assert.equal(report.passed, false);
+  assert.equal(report.deliveries, fixture.deliveries.length);
+  assert.equal(report.duplicates, 1);
+  assert.deepEqual(report.checks.map(({ seq }) => seq), [1, 2, 4, 3, 5, 6, 6, 7]);
+  const duplicate = report.checks.find(check => check.duplicate);
+  assert.equal(duplicate.passed, false);
+  assert.match(duplicate.error, /explanation/);
 });
 
 test('holds count against their original hour after FRAUD releases them', async () => {

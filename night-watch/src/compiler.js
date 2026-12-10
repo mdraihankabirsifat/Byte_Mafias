@@ -276,6 +276,12 @@ function unwrap(text) {
 function parseCondition(input, literals) {
   const memo = new Map();
   let attempts = 0;
+  const allPrefix = /^(?:both |all of (?:these|the following)(?: conditions)?(?: are met)?\s*:?\s*|(?:these )?(?:two|three|four|five|\d+) (?:things|conditions)(?: come together| are met)?\s*:\s*)(.+)$/;
+  const anyPrefix = /^(?:either |any (?:one )?of (?:these|the following)(?: conditions)?(?: is met)?\s*:?\s*)(.+)$/;
+
+  function explicitlyGrouped(text) {
+    return unwrap(text) !== text || allPrefix.test(text) || anyPrefix.test(text);
+  }
 
   function parse(source, depth) {
     const text = unwrap(clean(source));
@@ -290,20 +296,28 @@ function parseCondition(input, literals) {
   function group(text, depth, operation, explicit) {
     const connectors = operation === 'all' ? /^(?:and|, *(?:and)?|;)$/ : /^(?:or|, *(?:or)?|;)$/;
     const points = splitPoints(text, connectors);
+    const opposite = operation === 'all' ? 'any' : 'all';
+    function segment(source) {
+      const text = clean(source);
+      const node = parse(text, depth + 1);
+      return node && { node, ambiguous: !explicit && own(node, opposite) && !explicitlyGrouped(text) };
+    }
     function children(start, firstPoint, hasPrevious) {
       for (let i = firstPoint; i < points.length; i += 1) {
         const point = points[i];
-        const child = parse(text.slice(start, point.start), depth + 1);
+        const child = segment(text.slice(start, point.start));
         if (!child) continue;
         const rest = children(point.end, i + 1, true);
         if (rest) return [child, ...rest];
       }
       if (!hasPrevious && !explicit) return null;
-      const child = parse(text.slice(start), depth + 1);
+      const child = segment(text.slice(start));
       return child ? [child] : null;
     }
     const parts = children(0, 0, false);
-    return parts && (explicit || parts.length > 1) ? { [operation]: parts } : null;
+    if (!parts || (!explicit && parts.length < 2)) return null;
+    if (parts.some(part => part.ambiguous)) return false;
+    return { [operation]: parts.map(part => part.node) };
   }
 
   function parseNode(text, depth) {
@@ -313,12 +327,15 @@ function parseCondition(input, literals) {
       return child && { not: child };
     }
     const direct = parseLeaf(text, literals);
-    if (direct) return direct;
-    const all = /^(?:both |all of (?:these|the following)(?: conditions)?(?: are met)?\s*:?\s*|(?:these )?(?:two|three|four|five|\d+) (?:things|conditions)(?: come together| are met)?\s*:\s*)(.+)$/.exec(text);
+    if (direct && !direct.fact?.startsWith('f.') && direct.fact !== MISSING) return direct;
+    const all = allPrefix.exec(text);
     if (all) return group(all[1], depth, 'all', true);
-    const any = /^(?:either |any (?:one )?of (?:these|the following)(?: conditions)?(?: is met)?\s*:?\s*)(.+)$/.exec(text);
+    const any = anyPrefix.exec(text);
     if (any) return group(any[1], depth, 'any', true);
-    return group(text, depth, 'all', false) || group(text, depth, 'any', false);
+    // A historical phrase can contain a threshold or a list of event types.
+    // Prefer a split only when every segment parses as a full condition.
+    const grouped = group(text, depth, 'all', false) ?? group(text, depth, 'any', false);
+    return grouped === false ? null : grouped ?? direct;
   }
 
   return parse(input, 1);

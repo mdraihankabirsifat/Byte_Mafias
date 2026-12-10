@@ -1,0 +1,305 @@
+NIGHT WATCH — HIDDEN EDGE-CASE FIELD GUIDE
+BYTE CITY AI Hackathon · RUET CSE Fest 2K27
+Prepared from the supplied Problem Statement, Rule Language, and Night 0 companion JSON.
+
+PURPOSE
+This is an implementation-oriented adversarial checklist, not a claim that these are the grader's actual hidden tests. The hidden nights use different accounts, rulesets and thresholds. The safest strategy is to implement the published semantics literally, then run the companion JSON suite against your service. Do not hard-code Night 0.
+
+1. THE BIGGEST RISKS (FIX THESE FIRST)
+1) Event ordering is not arrival ordering. A seq=4 request may arrive before seq=3. You must buffer, wait only the configured gap timeout, then advance the night deterministically.
+2) A duplicate is not a new event. Same session + seq + same payload must replay the exact first response, even after RULES_UPDATE, analyst verdicts, balance changes or freeze.
+3) A different payload for an already-seen seq is 409 PAYLOAD_MISMATCH. An event for a seq already given up is 409 STALE_SEQ.
+4) Money state is transactional. Parallel debits against one account must not both spend the same balance. Lock/serialize per session/account or use an atomic ledger transaction.
+5) A rule is spoken English, not executable code. Parse every condition, outcome, freeze flag and stop flag from the text. Do not infer intent from memo/reason-code context.
+6) Facts are not all event fields. Missing/null/type-mismatched leaves are false for every operator except is_missing. In particular neq and not_in are false on missing values.
+7) Feature definitions are deliberately non-uniform: some include the current event; most do not. Some count distinct values, some count events, some return null rather than zero.
+8) A RULES_UPDATE replaces the entire ruleset, but historical events remain visible to newly read features.
+9) Pipeline precedence matters: incoming credit → frozen account → insufficient funds → rule engine → hold capacity → freeze → apply/store.
+10) Session isolation is absolute. Never share balance, rules, history, sequence cursor, freezes, fraud payees or hold capacity between session_ids.
+
+2. REQUEST/RESPONSE CONTRACT
+Endpoints:
+- GET /health: HTTP 200 and {"status":"ok"}.
+- POST /decide: one JSON object; response synchronously within 8 seconds.
+- Readiness: first health check may arrive within 90 seconds.
+- The service must remain up throughout the 48-hour evaluation window; several sessions run concurrently and bursts are about 30 requests.
+
+Envelope:
+- session_id string; seq integer; type; ts; received_at.
+- seq is the event's identity and position. seq=1 is SESSION_START; final seq is SESSION_END.
+- ts is whole-second Bangladesh time (+06:00), strictly increasing with seq.
+- received_at is never earlier than ts but has no event-order meaning. Do not use it for features or rules.
+- Unknown extra fields may appear and must be ignored.
+- timestamps are YYYY-MM-DDTHH:MM:SS+06:00.
+
+Event types and required payload blocks:
+ANALYST_VERDICT(ref_seq, verdict)
+BENEFICIARY_ADD(customer, beneficiary)
+BILL_PAY(customer, account_id, amount, biller_category)
+CARD_TXN(customer, account_id, amount, card_id, merchant, entry_mode)
+DEVICE_CHANGE(customer, old_device_id, new_device_id)
+LOGIN(customer, device_id, geo, success)
+MFS_CASHOUT(customer, account_id, amount, agent_id, geo; memo optional)
+PASSWORD_RESET(customer, device_id, method)
+REMITTANCE_IN(customer, account_id, amount, source_country)
+RULES_UPDATE(rules)
+SALARY_CREDIT(customer, account_id, amount, source)
+SESSION_END
+SESSION_START(config)
+SIM_SWAP(customer)
+TRANSFER(customer, account_id, amount, rail, device_id, geo, counterparty, memo optional)
+
+Required means absent OR null is MISSING_FIELD. Wrong type or impossible value is INVALID_FIELD. memo alone may be absent or null. Amount is a positive whole integer; bool is not an integer for strict JSON typing. rail is NPSB/BEFTN/RTGS/INTERNAL; entry_mode ONLINE/POS; verdict FRAUD/LEGIT. Customer fields and nested blocks must be validated as described in the request schema.
+
+3. ORDERING, DUPLICATES AND GAP HANDLING
+- Process each night in seq order, not request arrival order.
+- SESSION_START is sent alone and the grader waits for its ACK.
+- Buffer future seq values. Wait config.gap_timeout_ms (normally 1500 ms) for the missing seq. If it does not arrive, give up that slot and advance; do not wait forever.
+- A late copy arriving at least 4 seconds after its slot was given up is stale: 409 STALE_SEQ.
+- Same seq + byte/semantic-equivalent payload: replay the exact stored status and body. Do not re-run the event.
+- Same seq + different payload: 409 PAYLOAD_MISMATCH; do not mutate state.
+- Invalid 400 events are not stored and do not consume their seq. A valid replacement may later use that seq.
+- A 422 compilation failure DOES consume the seq. Duplicate it with the same 422.
+- Features use every valid, non-duplicate event already processed in this night, in seq order, regardless of whether its decision was APPROVE, HOLD or DECLINE.
+- Lost, invalid, duplicate deliveries are not history.
+- Out-of-order waves can contain multiple arrivals; avoid race conditions between timer expiry, late arrival and processing.
+- Do not let a request for seq N+1 execute while seq N is still being decided.
+- A retry after a timeout is a duplicate only if that seq was already accepted/processed; define the state transition atomically.
+
+4. RULE LANGUAGE — COMPILATION REQUIREMENTS
+Ruleset:
+{version, default:{decision,reason}, rules:[{id,priority,enabled,text}]}
+Compiled rule conceptually:
+{id, when:condition, then:{decision,reason,freeze}, stop}
+Condition forms:
+- leaf {fact, op, value}
+- all:[conditions]
+- any:[conditions]
+- not:condition
+At most five nesting levels. Grader rulesets are well-formed; you do not need to validate their JSON structure, but you do need to understand every spoken rule. Unknown keyword phrases may intentionally refer to an undefined fact; that fact is missing, not a reason to invent a calculation.
+
+Rule order:
+- Lower priority first.
+- Equal priority: rule id ascending Unicode/code-point order, not locale-sensitive or case-insensitive order.
+- enabled=false skips the rule completely. Do not evaluate it, include its facts, or list it as matched.
+- Evaluate in order. Append every matching rule id and reason in evaluation order.
+- A matching stop=true rule ends evaluation. A stop rule that does not match has no effect.
+- If no rule matches, use ruleset default decision/reason.
+- If multiple matching rules continue, the final decision/reason semantics must follow the published rule engine contract. Keep matched_rules/reason_codes in evaluation order; do not collapse duplicates unless the specification says so.
+
+Spoken-text mapping traps:
+- Every phrase maps to exactly one keyword in the published keyword table. Do not infer from domain intuition.
+- Names never use code names, feature identifiers, field paths, event-type tokens or rule IDs.
+- Outgoing payments always means TRANSFER, MFS_CASHOUT, CARD_TXN and BILL_PAY together.
+- Numeric literals are exact digits; 50000 is not 50k, "an hour" is not 60, and separators/rounding are not allowed.
+- Open text is double-quoted and exact, including case, spaces and Bangla. Enum values map only when unambiguous.
+- Boolean true/false and null have strict types. "the number 1" differs from true; "the string \"7000\"" differs from 7000.
+- gte = “or more/at least”; lte = “or less/no more than”; gt = “more than”; lt = “less than”. Do not confuse strict and inclusive boundaries.
+- neq is a leaf operator; not is a logical group operator. “not A” means {not:A}; it is not equivalent to changing A's operator in cases where A is missing.
+- is_missing means absent OR null. Empty string is present.
+- in/not_in are lists, not neq. Preserve list order and exact element types.
+- contains_any is case-insensitive after Unicode NFC normalization and lower-casing; substring match, not token match. Empty list is false; an empty-string element matches every present string.
+- all([])=true; any([])=false. These are useful adversarial cases.
+- Grouping is explicit: “both”, “either”, “all of these”, “any one”, and spoken enumerations. Never parse bare ambiguous A and B or C.
+- Outcome is always explicitly stated, even when equal to default. Allowed decisions: approve, hold, decline. Allowed reasons: account takeover, mule activity, social engineering scam, card testing, dormant reactivation, no fraud reason.
+- “and freeze the account” sets freeze=true (only meaningful on DECLINE); otherwise false.
+- Stop is always explicit: “don’t check any further rules”=true; “keep checking the rest”=false.
+- Do not accept prohibited synonyms like stop/block/reject/flag/allow as outcomes.
+- Purpose language, extra conditions, or omitted condition clauses should not be hallucinated.
+
+Compilation failure:
+- If unable to compile SESSION_START or RULES_UPDATE, respond HTTP 422 {"error":"COMPILATION_FAILED"}.
+- A failed SESSION_START still creates the night/config/accounts but has no rules; money events reaching rule engine use the ruleset default.
+- A failed RULES_UPDATE leaves the previous ruleset active.
+- 422 consumes the seq and duplicate returns same 422.
+- The expected answer for the compilation event itself is plain ACK, so 422 costs that event's checks. Compilation is within the 8-second request limit.
+
+5. CONDITION AND TYPE SEMANTICS
+- eq/neq: exact equality, same JSON type. Strings case-sensitive, no trimming.
+- gt/gte/lt/lte: numeric comparison; fact must be a number. Booleans are not numbers.
+- in/not_in: fact equals one/none of array elements; different JSON types never equal.
+- contains_any: fact must be string; normalize both sides NFC + lowercase; substring search.
+- is_missing: true if fact is absent or null; its value is ignored.
+- For every operator other than is_missing, missing/null/type mismatch => FALSE. This includes neq and not_in.
+- A surrounding not turns false into true. This is intentional and frequently tested.
+- Empty string is present. Null is missing.
+- All numbers are whole integers and may exceed 32-bit range. Use 64-bit-safe or arbitrary-precision integer handling.
+- Do not coerce numeric strings, booleans, floats, or null into integers.
+
+6. FACTS: BUILT-INS
+Event fields (current event, dotted paths; absent/null => missing):
+event.type, event.amount, event.account_id,
+event.customer.id, event.customer.segment, event.customer.age_band,
+event.customer.account_age_days, event.customer.last_active_days,
+event.customer.avg_monthly_out, event.customer.home_geo,
+event.geo, event.device_id, event.rail, event.memo,
+event.counterparty.account_id, event.counterparty.bank,
+event.counterparty.name, event.counterparty.first_seen,
+event.agent_id, event.card_id, event.merchant.id,
+event.merchant.category, event.merchant.country, event.entry_mode,
+event.biller_category, event.source, event.source_country,
+event.success, event.old_device_id, event.new_device_id,
+event.method, event.beneficiary.account_id, event.beneficiary.bank,
+event.beneficiary.name, event.ref_seq.
+
+Built-ins:
+- account.balance: available balance for this account immediately before current event; money-out only.
+- txn.hour: Dhaka local hour 0–23; money-out only.
+- txn.geo_is_home: exact equality event.geo == customer.home_geo; money-out events carrying geo only.
+- txn.amount_pct_of_monthly_avg: floor(amount*100/max(1,avg_monthly_out)); money-out only. avg_monthly_out=0 uses denominator 1.
+- counterparty.is_new: first_seen is null; TRANSFER only.
+- counterparty.first_seen_days: calendar-day difference in Dhaka between current event date and first_seen; missing if first_seen null; TRANSFER only.
+- counterparty.confirmed_fraud: true after FRAUD verdict on any earlier transfer to this payee; TRANSFER only.
+- counterparty.mins_since_beneficiary_add: whole elapsed minutes since latest earlier BENEFICIARY_ADD by same customer for same beneficiary account; missing if never; TRANSFER only.
+
+7. FEATURES — EXACT INVENTORY AND QUIRKS
+General:
+- History = valid, non-duplicate events already processed in this night, in seq order.
+- Includes events before a RULES_UPDATE, irrespective of the ruleset that was live then.
+- Only events reaching the rule engine compute features for the current event.
+- Same-key matching is exact and type-sensitive for distinct-value features.
+- If current event lacks its key, feature is missing. Past event lacking key never counts.
+- Window is inclusive: [current ts - W minutes, current ts]. Use event ts, not received_at.
+- “Earlier” normally excludes current event, but the following explicitly include it.
+- “Earlier” refers to history, not merely lower received_at or wall-clock arrival.
+- Counts with no qualifying events are 0; max/last/since values may be missing.
+
+Features that INCLUDE current event:
+- f.agents_90m: distinct event.agent_id among same-account MFS_CASHOUT in 90m; 0 if none.
+- f.card_max_120m: max amount among same-card CARD_TXN in 120m; missing if none.
+- f.cp_senders_30m: distinct event.account_id among TRANSFER to same payee in 30m; 0 if none.
+- f.out_sum_30m_inc: sum amount among same-account outgoing events in 30m; 0 if none.
+- f.senders_15m: distinct source accounts among same-payee transfers in 15m; 0 if none.
+- f.senders_to_cp_60m: distinct source accounts among same-payee transfers in 60m; 0 if none.
+
+Features that EXCLUDE current event:
+- f.bills_20m: earlier same-account BILL_PAY count, 20m.
+- f.card_30m: earlier same-card CARD_TXN count, 30m.
+- f.card_cnt_5m: earlier same-card CARD_TXN count, 5m.
+- f.card_count_10m: earlier same-card CARD_TXN count, 10m.
+- f.card_max_30m: earlier same-card max amount, 30m; missing if none.
+- f.card_txn_15m: earlier same-card CARD_TXN count, 15m.
+- f.cash_count_60m: earlier same-customer MFS_CASHOUT count, 60m.
+- f.cash_max_45m: earlier same-account MFS_CASHOUT max amount, 45m; missing if none.
+- f.cashouts_10m: earlier same-account MFS_CASHOUT count, 10m.
+- f.cust_amt_60m: sum amount from earlier same-customer TRANSFER or LOGIN in 60m; LOGIN without amount skipped.
+- f.dev_big_60m: earlier same-device TRANSFER or MFS_CASHOUT with amount >=10000, 60m.
+- f.dev_fail_30m: earlier same-device LOGIN where success=false, 30m.
+- f.dev_people_60m: distinct customer.id among earlier same-device LOGIN or TRANSFER, 60m.
+- f.devices_60m: distinct device_id among earlier same-customer LOGIN, 60m.
+- f.failed_25m: earlier same-customer failed LOGIN count, 25m.
+- f.failed_logins_20m, _30m, _45m, _60m: same-customer failed LOGIN count in that window.
+- f.last_memo: memo of latest earlier same-account TRANSFER; missing if no transfer or latest transfer memo absent/null.
+- f.last_out_memo: memo of latest earlier same-account TRANSFER or MFS_CASHOUT; missing if no event or latest memo absent/null.
+- f.last_reset_method: method of latest earlier same-customer PASSWORD_RESET; missing if none or latest method absent.
+- f.mins_since_device_change: whole minutes since latest earlier same-customer DEVICE_CHANGE; missing if none.
+- f.mins_since_fail: whole minutes since latest earlier same-customer failed LOGIN; missing if none.
+- f.mins_since_login: whole minutes since latest earlier same-customer successful LOGIN; missing if none.
+- f.mins_since_out: whole minutes since latest earlier same-account TRANSFER/MFS_CASHOUT/CARD_TXN/BILL_PAY; missing if none.
+- f.mins_since_reset: whole minutes since latest earlier same-customer PASSWORD_RESET; missing if none.
+- f.mins_since_sim_swap: whole minutes since latest earlier same-customer SIM_SWAP; missing if none.
+- f.new_device: new_device_id from latest earlier same-customer DEVICE_CHANGE; missing if none or latest event has no new_device_id.
+- f.out_cnt_60m: earlier same-account outgoing event count, 60m.
+- f.out_count_10m, _15m, _20m, _25m, _30m: earlier same-account outgoing event count for each listed window.
+- f.out_new_sum_90m: sum amounts of earlier same-account TRANSFER where counterparty.first_seen is missing/null, 90m.
+- f.out_sum_15m, _30m, _60m, _90m: sum amounts of earlier same-account outgoing events in listed window.
+- f.payers_60m: distinct source accounts among earlier same-payee TRANSFER, 60m.
+- f.small_card_10m: earlier same-card CARD_TXN amount <=100, 10m.
+- f.tr_max_60m: max amount among earlier same-account TRANSFER, 60m; missing if none.
+
+Important non-obvious distinctions:
+- Count events vs count distinct values: agents_90m, cp_senders_30m, dev_people_60m, devices_60m, payers_60m, senders_15m, senders_to_cp_60m are distinct counts. Repeated same ID does not increase count.
+- Key differs by feature: cash_count_60m keys on customer; cashouts_10m on account. dev_* keys on device. Card features key on card. Payee sender features key on counterparty.account_id.
+- Current-event inclusion is not uniform. Do not implement one generic “include current” switch for all features without feature metadata.
+- Max is missing when there is no qualifying event, not zero.
+- Last-value features use the latest qualifying earlier event even if its field is null; if that latest event has no value, result is missing rather than falling back to an older non-null value.
+- Sums skip events with no amount; the current event inclusion follows the individual feature definition.
+- Distinct values of different JSON types differ.
+- Calendar-day counterparty.first_seen_days is not elapsed 24-hour blocks. Minutes-since is floor of elapsed minutes.
+
+8. PIPELINE, BALANCE, FREEZE, HOLDS AND VERDICTS
+Money categories:
+- Money-in: SALARY_CREDIT, REMITTANCE_IN.
+- Money-out: every other event type that carries amount: TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY.
+Pipeline order:
+1) Money-in: credit immediately, APPROVE, ["NONE"]; no rules, even if frozen.
+2) Frozen source account: DECLINE, ["ACCOUNT_FROZEN"], matched_rules=[], actions=[].
+3) Insufficient funds: if available balance < amount, DECLINE, ["INSUFFICIENT_FUNDS"], matched_rules=[], actions=[].
+4) Rule engine.
+5) If rule decision HOLD but that Dhaka clock hour's hold capacity is exhausted: final APPROVE, ["HOLD_CAPACITY_EXCEEDED"]; matched_rules unchanged; this does not consume hold capacity.
+6) If final decision DECLINE and any matched DECLINE rule has freeze=true: emit one FREEZE action and freeze account for rest of night.
+7) Apply/store: APPROVE debits; HOLD reserves/debits available balance; DECLINE no balance change. Store response by seq.
+
+Balances:
+- available balance = opening balance + credits - approved debits - held reservations.
+- HOLD lowers available balance immediately.
+- FRAUD verdict on open HOLD releases reserved amount back.
+- LEGIT verdict on open HOLD captures reservation permanently; INTERNAL held transfer also credits receiver.
+- Declining does not debit.
+- Money-in credits even if account frozen.
+- Approved INTERNAL transfer credits receiving A- account immediately. Held INTERNAL transfer credits receiver only after LEGIT verdict.
+- A freeze cannot be undone during that night; every later money-out from frozen account is declined at pipeline step 2.
+- Freeze only occurs when final decision is DECLINE and a matched DECLINE rule requested freeze. A matched freeze rule that was HOLD/APPROVE does not freeze.
+- If multiple matched rules include a DECLINE freeze rule but final decision is affected by later matching rules, apply the exact rule-engine outcome and freeze condition; do not infer from any unrelated rule.
+- Hold capacity is per Dhaka clock hour in which the held event happened, not request receipt hour. Only final HOLD consumes capacity; capacity never returns after verdict.
+- Capacity-exceeded HOLD becomes APPROVE and therefore debits; do not reserve or count it as HOLD.
+- Analyst verdict has no money effect unless ref_seq is a previously processed, still-open HOLD on a money event.
+- FRAUD releases held amount. LEGIT captures held amount. Repeated verdict changes nothing.
+- FRAUD verdict on a TRANSFER marks that payee as confirmed fraud for every later transfer to that payee, regardless of whether original transfer was held/approved/declined. It does not retroactively alter earlier decisions.
+- A verdict for future, missing, non-money, already-resolved, or non-HOLD event has no money effect.
+
+Rule updates:
+- RULES_UPDATE is non-money and returns ACK.
+- It is a complete replacement, not a patch/merge.
+- Earlier decisions are immutable.
+- Historical valid processed events remain available to feature calculations after update.
+- A failed update keeps old rules; failed start creates session/config with no active rules and uses default at rule engine.
+
+9. VALIDATION AND ERROR PRIORITY
+- Malformed JSON or top-level non-object: 400 MALFORMED_JSON.
+- Required field absent or null: 400 MISSING_FIELD.
+- Wrong type/impossible value: 400 INVALID_FIELD.
+- Unknown event type: 400 UNKNOWN_TYPE.
+- No SESSION_START for session: 400 UNKNOWN_SESSION.
+- Money event account_id unknown; or INTERNAL transfer receiving counterparty A-account unknown: 400 UNKNOWN_ACCOUNT.
+- Existing seq with changed payload: 409 PAYLOAD_MISMATCH.
+- Seq arrives after its slot was given up: 409 STALE_SEQ.
+- Rule compilation failure: 422 COMPILATION_FAILED only on SESSION_START/RULES_UPDATE.
+- Each invalid event has exactly one problem. Do not try to report multiple errors.
+- Invalid 400 event changes no state, is not stored, and does not consume seq; valid replacement may use it.
+- The statement does not fully specify precedence among simultaneously malformed/unknown/type-invalid fields; build a deterministic validation order, but do not claim it is specified. Hidden tests should normally contain one defect per invalid event.
+- Fields not listed may appear and must be ignored. Do not reject unknown extra keys.
+- Account identity and customer identity are distinct; each customer owns one account, but do not use customer_id as account_id.
+- INTERNAL transfer requires destination account to be one of configured A- accounts. External X- counterparty does not.
+- timestamps must parse strictly and be +06:00 whole seconds. received_at >= ts, but received_at must not be used to order events.
+
+10. NIGHT 0 FILE — WHAT IT PROVES AND WHAT IT DOES NOT
+The supplied P-03 file is a protocol example, not a hidden-test oracle. It demonstrates:
+- seq 3 and 4 delivered out of order in an OOO wave, then processed by seq;
+- failed logins and SIM_SWAP history;
+- RULES_UPDATE replacing rules mid-night;
+- a new feature f.failed_logins_45m reading earlier history;
+- transfer facts and HOLD response;
+- session end ACK.
+It does NOT cover the complete feature table, all parser phrasings, balances, verdicts, capacity, freezing, all validation errors, concurrency, duplicate payload conflicts, stale seq, or session isolation. Its saved_reference and saved_if_answered values are not a specification for implementation logic.
+
+11. IMPLEMENTATION ARCHITECTURE RECOMMENDATION
+- Session aggregate keyed by session_id: expected_seq, buffered events, processed response cache, dropped seq set, current ruleset, account ledgers, event history, open holds, frozen accounts, confirmed-fraud payees, per-hour hold counters.
+- One ordered event processor per session. Different sessions can run concurrently. Within a session, state transitions must be atomic.
+- Idempotency lookup must happen before re-executing stateful effects.
+- Persist response status/body, not just the decision, to replay duplicates exactly.
+- Use an explicit feature registry where every feature declares event filters, key, window, inclusion, aggregation, null behavior.
+- Use a rule AST and typed fact resolver. Do not build a fragile chain of substring if-statements.
+- Use strict JSON type checks and arbitrary/64-bit integer arithmetic.
+- Keep event history separate from response history; every processed event enters history even if its transaction was declined or held.
+- Keep money ledger entries and hold reservations explicit; never derive balance from decisions alone after analyst verdicts.
+- Instrument logs by session_id + seq + stage, but do not leak sensitive data in explanations.
+- Ensure all request handling paths finish well under 8 seconds; parser calls to external AI APIs are a major reliability risk. If using an LLM, constrain it to structured AST output, validate it, cache by exact text, and have a deterministic fallback. Do not let it decide transactions directly.
+
+12. PRIORITIZED TESTING PLAN
+P0: sequence ordering, duplicate replay, atomic balance, strict missing/type semantics, pipeline order, feature inclusion/windows, rule priority/stop, session isolation.
+P1: parser phrase variants, RULES_UPDATE history, hold capacity by Dhaka hour, verdict lifecycle, freeze, internal transfer, unknown fields, validation.
+P2: very large integer values, Unicode NFC and Bangla strings, leap/month/year date boundaries, DST assumptions (Bangladesh has fixed +06:00 in this spec), empty groups/lists, malformed-but-well-formed spoken text edge cases.
+
+FINAL WARNING
+The most dangerous implementation shortcut is “mostly correct” feature calculation plus a regex-based English parser. The rules and feature catalogue are intentionally adversarial. Treat the two PDFs as an executable specification. Every ambiguity not resolved by the docs should be isolated and tested; do not silently invent behavior. This guide is comprehensive against the published contract, but cannot enumerate every possible generated rule sentence or hidden-night combination.

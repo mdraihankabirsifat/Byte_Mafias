@@ -13,11 +13,11 @@ const cache = new Map();
 const CACHE_LIMIT = 4096;
 const OUTCOME = /\b(approve|hold|decline) it(?: for the analysts)?\b/;
 const reasonPhrases = {
-  'as an account takeover': 'ACCOUNT_TAKEOVER',
+  'as account takeover': 'ACCOUNT_TAKEOVER',
   'as mule activity': 'MULE_ACTIVITY',
-  'as a social engineering scam': 'SOCIAL_ENGINEERING_SCAM',
+  'as social engineering scam': 'SOCIAL_ENGINEERING_SCAM',
   'as card testing': 'CARD_TESTING',
-  'as a dormant reactivation': 'DORMANT_REACTIVATION',
+  'as dormant reactivation': 'DORMANT_REACTIVATION',
   'with no fraud reason': 'NONE',
 };
 const enumValues = new Map();
@@ -108,6 +108,7 @@ const historyScopes = [
 ];
 
 function historicalSubject(subject) {
+  subject = subject.replace(/,\s*((?:including|excluding|counting|not counting|without) (?:this|the current) (?:one|event|payment|transfer|transaction))\s*(?:,|$)/g, ' $1 ');
   if (/[;,]|\b(?:either|both)\b|\b(?:and|or) (?:the|this|its) .+\b(?:is|equals|was|has)\b/.test(subject)) {
     return undefined;
   }
@@ -182,7 +183,10 @@ function impliedLeaf(text) {
   if (/^(?:(?:it(?:'s| is)|this is) a transfer to a payee (?:they|this customer|the customer) (?:have|has) never paid before|(?:the )?payee (?:is new|has never been paid before))$/.test(text)) {
     return leaf('counterparty.is_new', 'eq', true);
   }
-  if (/^(?:the )?(?:payee|counterparty) (?:is|was|has been) confirmed (?:as )?fraud(?:ulent)?$/.test(text)) {
+  if (/^(?:(?:the|this) )?(?:payee|counterparty) (?:(?:is|was|has been) )?confirmed (?:as )?fraud(?:ulent)?$/.test(text)) {
+    return leaf('counterparty.confirmed_fraud', 'eq', true);
+  }
+  if (/^(?:the )?(?:bank's )?analysts have confirmed (?:the|this) (?:payee|counterparty) as (?:a )?fraudster$/.test(text)) {
     return leaf('counterparty.confirmed_fraud', 'eq', true);
   }
   if (/^(?:it(?:'s| is) |the transfer (?:was |is )?)?sent (?:by|via|over) (npsb|beftn|rtgs|internal)$/.test(text)) {
@@ -374,7 +378,7 @@ function parseRule(text) {
   if (!outcome) return null;
   const then = { decision: outcome[1].toUpperCase(), reason: null, freeze: false };
   const left = clean(source.slice(0, outcome.index));
-  const right = clean(source.slice(outcome.index + outcome[0].length));
+  const right = clean(source.slice(outcome.index + outcome[0].length)).replace(/^as an? /, 'as ');
   const reason = Object.keys(reasonPhrases).find(phrase => right.startsWith(phrase));
   if (!reason) return null;
   then.reason = reasonPhrases[reason];

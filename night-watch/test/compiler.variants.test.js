@@ -203,6 +203,43 @@ test('nested comma-separated lists retain each element inside their comparison',
   ));
 });
 
+test('compiles a comma-delimited current-card qualifier and a separate earlier-card count', async () => {
+  const text = 'If the largest card payment amount on this card in the 120 minutes before this event, ' +
+    'including this one, is 6000 Taka or more, and the number of earlier card payments on this card in the ' +
+    '10 minutes before this event is 0, hold it for the analysts as card testing, and keep checking the rest.';
+  const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+  assert.deepEqual(result.rules[0].when, all(gte('f.card_max_120m', 6000), eq('f.card_count_10m', 0)));
+  assert.deepEqual(result.rules[0].then, { decision: 'HOLD', reason: 'CARD_TESTING', freeze: false });
+  assert.equal(result.rules[0].stop, false);
+});
+
+for (const phrase of [
+  'analysts have confirmed this payee as a fraudster',
+  'this payee has been confirmed as fraud',
+  'payee confirmed as fraud',
+  'the payee is confirmed fraud',
+  'the payee has been confirmed as fraud',
+]) {
+  test('compiles the published payee fact for “' + phrase + '”', async () => {
+    const text = 'If ' + phrase + ', decline it as mule activity and keep checking the rest.';
+    const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+    assert.deepEqual(result.rules[0].when, eq('counterparty.confirmed_fraud', true));
+    assert.deepEqual(result.rules[0].then, { decision: 'DECLINE', reason: 'MULE_ACTIVITY', freeze: false });
+    assert.equal(result.rules[0].stop, false);
+  });
+}
+
+for (const reason of ['as account takeover', 'as an account takeover']) {
+  test('compiles the 45-minute failed-login rule ' + reason, async () => {
+    const text = 'If the customer has failed to log in 1 or more times in the 45 minutes before this event, ' +
+      'hold it for the analysts ' + reason + ', and keep checking the rest.';
+    const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+    assert.deepEqual(result.rules[0].when, gte('f.failed_logins_45m', 1));
+    assert.deepEqual(result.rules[0].then, { decision: 'HOLD', reason: 'ACCOUNT_TAKEOVER', freeze: false });
+    assert.equal(result.rules[0].stop, false);
+  });
+}
+
 for (const [subject, fact] of [
   ['the number of earlier card payments from the same account in the last 10 minutes', 'unknown.feature'],
   ['the number of earlier card payments on the same card in the last 10 minutes', 'f.card_count_10m'],

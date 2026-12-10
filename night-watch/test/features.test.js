@@ -17,6 +17,37 @@ const base = {
 function record(event, seconds = ts) {
   return { ts: seconds, type: event.type, event };
 }
+
+test('the 45-minute failed-login window is inclusive and customer-scoped', () => {
+  const event = { ...base, type: 'TRANSFER' };
+  const login = { ...base, type: 'LOGIN' };
+  const edge = record(login, ts - 45 * 60);
+  const history = [
+    record(login, ts - 46 * 60),
+    record(login, ts - 45 * 60 - 1),
+    record({ ...login, customer: { id: 'another-customer' } }, ts - 60),
+    record({ ...login, success: true }, ts - 30),
+  ];
+  assert.equal(compute('f.failed_logins_45m', history, event, { ts }), 0);
+  assert.equal(compute('f.failed_logins_45m', [...history, edge], event, { ts }), 1);
+  assert.equal(compute('f.failed_logins_45m', [...history, edge], event, { ts: ts + 1 }), 0);
+});
+
+test('card maximum includes the current card and card count uses earlier activity only', () => {
+  const event = { ...base, type: 'CARD_TXN', amount: 6000 };
+  const otherCard = record({ ...event, card_id: 'C-02', amount: 30000 }, ts - 60);
+  const tooOld = record({ ...event, amount: 20000 }, ts - 120 * 60 - 1);
+  const history = [otherCard, tooOld];
+  assert.equal(compute('f.card_max_120m', history, event, { ts }), 6000);
+  assert.equal(compute('f.card_count_10m', history, event, { ts }), 0);
+
+  const earlierMax = record({ ...event, amount: 8000 }, ts - 120 * 60);
+  const earlierCount = record({
+    ...event, account_id: 'another-account', customer: { id: 'another-customer' }, amount: 200,
+  }, ts - 10 * 60);
+  assert.equal(compute('f.card_max_120m', [...history, earlierMax, earlierCount], event, { ts }), 8000);
+  assert.equal(compute('f.card_count_10m', [...history, earlierMax, earlierCount], event, { ts }), 1);
+});
 function empty(recipe) {
   return ['sum', 'count', 'distinct'].includes(recipe.operation) ? 0 : null;
 }

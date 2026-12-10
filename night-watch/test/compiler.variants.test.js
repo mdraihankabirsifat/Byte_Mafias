@@ -189,3 +189,36 @@ test('the deterministic compiler does not guess precedence for a bare mix of AND
   const model = async () => { throw new CompileError('Ambiguous conditions'); };
   await assert.rejects(compile(request(text), { fallback: model }), CompileError);
 });
+
+test('nested comma-separated lists retain each element inside their comparison', async () => {
+  const text = 'If both the number of outgoing payments (transfers, MFS cash-outs, card payments or bill payments) ' +
+    'from the same account in the 10 minutes before this one is at least 2 and either the memo contains any of these, ' +
+    'ignoring case: "and decline it", "Café" or it is not the case that the customer segment is none of these: elderly, ' +
+    'salaried, hold it as mule activity and keep checking the rest.';
+  const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+  assert.deepEqual(result.rules[0].when, all(
+    gte('f.out_count_10m', 2),
+    any(L('event.memo', 'contains_any', ['and decline it', 'Café']),
+      not(L('event.customer.segment', 'not_in', ['ELDERLY', 'SALARIED']))),
+  ));
+});
+
+for (const [subject, fact] of [
+  ['the number of earlier card payments from the same account in the last 10 minutes', 'unknown.feature'],
+  ['the number of earlier card payments on the same card in the last 10 minutes', 'f.card_count_10m'],
+  ['the largest earlier same-card payment in the last 120 minutes excluding this payment', 'unknown.feature'],
+  ['the largest card payment on the same card in the last 120 minutes including this payment', 'f.card_max_120m'],
+  ['the number of different senders to the same payee in the last 30 minutes not counting this transfer', 'unknown.feature'],
+  ['the number of different senders to the same payee in the last 60 minutes not counting this transfer', 'f.payers_60m'],
+  ['the number of different senders to the same payee in the last 30 minutes including this transfer', 'f.cp_senders_30m'],
+  ['the number of transfers or cash-outs of more than 10000 from the same device in the last 60 minutes', 'unknown.feature'],
+  ['the number of transfers or cash-outs of at least 10000 from the same device in the last 60 minutes', 'f.dev_big_60m'],
+  ['the number of small card payments below 100 in the last 10 minutes', 'unknown.feature'],
+  ['the average outgoing amount in the last 10 minutes', 'unknown.feature'],
+]) {
+  test('resolves the exact historical recipe for ' + subject, async () => {
+    const text = 'If ' + subject + ' is at least 1, hold it as mule activity and keep checking the rest.';
+    const result = await compile(request(text), { fallback: async () => assert.fail('Unexpected model call') });
+    assert.deepEqual(result.rules[0].when, gte(fact, 1));
+  });
+}

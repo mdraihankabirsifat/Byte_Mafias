@@ -2,6 +2,7 @@
 
 const { keywords, features } = require('./keywords');
 const { moneyOut, own } = require('./validate');
+const { compactInteger } = require('./exact-json');
 const time = require('./timeutil');
 
 function pathValue(event, path) {
@@ -57,7 +58,7 @@ function historyFeature(recipe, history, event, ts) {
   if (recipe.includeCurrent) add(event);
   switch (recipe.operation) {
     case 'count': return count;
-    case 'sum': return Number(sum);
+    case 'sum': return compactInteger(sum);
     case 'max': return max;
     case 'distinct': return distinct.size;
   }
@@ -87,11 +88,11 @@ function compute(keyword, history, event, ctx = {}) {
   if (own(features, keyword)) return historyFeature(features[keyword], history, event, ts);
   if (!moneyOut.has(event.type)) return null;
   switch (keyword) {
-    case 'account.balance': return ctx.available == null ? null : Number(ctx.available);
+    case 'account.balance': return ctx.available == null ? null : compactInteger(ctx.available);
     case 'txn.hour': return time.dhakaHour(ts);
     case 'txn.geo_is_home': return event.geo == null ? null : event.geo === event.customer.home_geo;
     case 'txn.amount_pct_of_monthly_avg':
-      return Number(BigInt(event.amount) * 100n / BigInt(Math.max(1, event.customer.avg_monthly_out)));
+      return compactInteger(BigInt(event.amount) * 100n / BigInt(Math.max(1, event.customer.avg_monthly_out)));
   }
   if (event.type !== 'TRANSFER') return null;
   switch (keyword) {

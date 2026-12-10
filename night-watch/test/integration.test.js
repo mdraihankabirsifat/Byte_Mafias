@@ -6,15 +6,66 @@ const { once } = require('node:events');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { createApp } = require('../src/server');
+const { processEvent } = require('../src/pipeline');
 const { synthetic } = require('../tools/http');
 
-function post(base, event) {
+function post(base, event, signal = AbortSignal.timeout(3000)) {
   return fetch(base + '/decide', {
     method: 'POST',
     body: JSON.stringify(event),
-    signal: AbortSignal.timeout(3000),
+    signal,
   });
 }
+
+test('large aggregate balances and rule facts remain exact JSON integers', async t => {
+  const night = synthetic();
+  night.start.config.accounts[0].balance = Number.MAX_SAFE_INTEGER;
+  night.start.config.rules.rules = [{
+    id: 'exact', priority: 1, enabled: true,
+    text: 'If the available balance equals the number 9007199254740993, decline it as mule activity and keep checking the rest.',
+  }];
+  const server = createApp().listen(0, '127.0.0.1');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await post(base, night.start)).status, 200);
+
+  const credit = await post(base, night.event(2, 'SALARY_CREDIT', {
+    customer: night.customer, account_id: night.start.config.accounts[0].account_id, amount: 2, source: 'E',
+  }));
+  assert.equal(credit.status, 200);
+  assert.match(await credit.text(), /"balance_after":9007199254740993[,}]/);
+
+  const payment = night.payment(3);
+  const reply = await post(base, payment);
+  const raw = await reply.text();
+  assert.equal(reply.status, 200);
+  assert.equal(JSON.parse(raw).decision, 'DECLINE');
+  assert.match(raw, /"account\.balance":9007199254740993[,}]/);
+  assert.match(raw, /"balance_after":9007199254740993[,}]/);
+  assert.equal(await (await post(base, payment)).text(), raw);
+});
+
+test('retry after the first client disconnects receives the committed decision exactly once', async t => {
+  const night = synthetic();
+  const controller = new AbortController();
+  const app = createApp({
+    processEvent(session, record) {
+      const result = processEvent(session, record);
+      if (record.seq === 2) controller.abort();
+      return result;
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await post(base, night.start)).status, 200);
+  const original = night.payment(2, { amount: 40 });
+  await assert.rejects(post(base, original, controller.signal), { name: 'AbortError' });
+  assert.equal((await (await post(base, original)).json()).balance_after, 60);
+  assert.equal((await (await post(base, night.payment(3))).json()).balance_after, 50);
+});
 
 test('health and malformed JSON', async (t) => {
   const server = createApp().listen(0, '127.0.0.1');

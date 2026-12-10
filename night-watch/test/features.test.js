@@ -140,3 +140,11 @@ test('official customer and device features use the published event types and ke
   assert.equal(compute('f.devices_60m', history, current, { ts }), 2);
   assert.equal(compute('f.device_customers_60m', history, current, { ts }), null);
 });
+
+test('sums and ratios derived from safe input amounts keep exact integers beyond the safe range', () => {
+  const event = { ...base, type: 'TRANSFER', amount: Number.MAX_SAFE_INTEGER,
+    customer: { ...base.customer, avg_monthly_out: 0 } };
+  const history = [record({ ...event, amount: 2 }, ts - 1)];
+  assert.equal(compute('f.out_sum_30m_inc', history, event, { ts }), 9007199254740993n);
+  assert.equal(compute('txn.amount_pct_of_monthly_avg', history, event, { ts }), 900719925474099100n);
+});

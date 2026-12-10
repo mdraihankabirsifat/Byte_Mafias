@@ -1,22 +1,29 @@
 'use strict';
 
 const { own } = require('./validate');
-const scalar = value => ['number', 'string', 'boolean'].includes(typeof value);
-const number = value => typeof value === 'number' && Number.isInteger(value);
+const { isInteger } = require('./exact-json');
+const scalar = value => isInteger(value) || typeof value === 'string' || typeof value === 'boolean';
 const fold = value => value.normalize('NFC').toLowerCase();
+
+function equal(fact, value) {
+  return fact === value || (
+    typeof fact !== typeof value && isInteger(fact) && isInteger(value) && BigInt(fact) === BigInt(value)
+  );
+}
 
 function compare(fact, op, value) {
   if (op === 'is_missing') return fact == null;
   if (!scalar(fact)) return false;
   switch (op) {
-    case 'eq': return typeof fact === typeof value && fact === value;
-    case 'neq': return typeof fact === typeof value && fact !== value;
-    case 'gt': return number(fact) && number(value) && fact > value;
-    case 'gte': return number(fact) && number(value) && fact >= value;
-    case 'lt': return number(fact) && number(value) && fact < value;
-    case 'lte': return number(fact) && number(value) && fact <= value;
-    case 'in': return Array.isArray(value) && value.includes(fact);
-    case 'not_in': return Array.isArray(value) && !value.includes(fact);
+    case 'eq': return equal(fact, value);
+    case 'neq': return scalar(value) &&
+      (typeof fact === typeof value || (isInteger(fact) && isInteger(value))) && !equal(fact, value);
+    case 'gt': return isInteger(fact) && isInteger(value) && fact > value;
+    case 'gte': return isInteger(fact) && isInteger(value) && fact >= value;
+    case 'lt': return isInteger(fact) && isInteger(value) && fact < value;
+    case 'lte': return isInteger(fact) && isInteger(value) && fact <= value;
+    case 'in': return Array.isArray(value) && value.some(item => equal(fact, item));
+    case 'not_in': return Array.isArray(value) && !value.some(item => equal(fact, item));
     case 'contains_any':
       return typeof fact === 'string' && Array.isArray(value) &&
         value.every(item => typeof item === 'string') && value.some(item => fold(fact).includes(fold(item)));

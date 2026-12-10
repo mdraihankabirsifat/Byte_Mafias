@@ -39,3 +39,12 @@ test('collects all enabled keywords and uses code-point ties and stop', () => {
   assert.deepEqual(resolveOutcome(result.matchedRules, ruleset),
     { decision: 'HOLD', reasonCodes: ['MULE_ACTIVITY'], freeze: false });
 });
+
+test('exact integers keep JSON number semantics in comparisons and membership', () => {
+  assert.equal(compare(9007199254740993n, 'gt', Number.MAX_SAFE_INTEGER), true);
+  assert.equal(compare(9007199254740993n, 'eq', 9007199254740992n), false);
+  assert.equal(compare(9007199254740993n, 'neq', '9007199254740993'), false);
+  assert.equal(compare(5n, 'eq', 5), true);
+  assert.equal(compare(5n, 'in', [5, '5']), true);
+  assert.equal(compare(9007199254740993n, 'not_in', ['9007199254740993']), true);
+});

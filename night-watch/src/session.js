@@ -55,11 +55,16 @@ function createStore({ processEvent = () => ok(), prepare = () => null } = {}) {
       if (session.gapTimer || session.pending.size === 0) return;
       const { deadline: earliestDeadline } = firstPending(session);
       const wait = Math.max(0, Math.min(session.config.gap_timeout_ms, earliestDeadline - performance.now() - 100));
-      session.gapTimer = setTimeout(() => {
+      const waitingFor = session.nextSeq;
+      const timer = setTimeout(() => {
+        if (session.gapTimer !== timer) return;
         session.gapTimer = null;
-        session.nextSeq = firstPending(session).first;
+        if (session.nextSeq === waitingFor && !session.pending.has(waitingFor) && session.pending.size) {
+          session.nextSeq = firstPending(session).first;
+        }
         drain(session);
       }, wait);
+      session.gapTimer = timer;
       return;
     }
 
@@ -89,7 +94,7 @@ function createStore({ processEvent = () => ok(), prepare = () => null } = {}) {
       }
       record.result = result;
       record.trace.response = result;
-      session.history.push(record);
+      if (result.status === 200 || result.status === 422) session.history.push(record);
       session.pending.delete(record.seq);
       session.nextSeq = record.seq + 1;
       session.running = false;

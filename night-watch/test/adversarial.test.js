@@ -139,3 +139,100 @@ test('approved internal payments credit immediately during concurrent activity o
   assert.equal(debit.body.balance_after, 0);
   assert.equal(store.sessions.get(night.start.session_id).accounts.get('A-OTHER').balance, 0n);
 });
+
+function withMissingReceiverAtCommit(sequence) {
+  return createStore({
+    prepare,
+    processEvent(session, record) {
+      if (record.seq !== sequence) return processEvent(session, record);
+      const receiver = session.accounts.get('A-OTHER');
+      session.accounts.delete('A-OTHER');
+      try {
+        return processEvent(session, record);
+      } finally {
+        session.accounts.set('A-OTHER', receiver);
+      }
+    },
+  });
+}
+
+test('failed internal transfer settlement leaves sender, receiver, and feature history intact', async () => {
+  const night = synthetic();
+  const store = withMissingReceiverAtCommit(2);
+  await store.decide(night.start);
+  const payment = night.payment(2, {
+    rail: 'INTERNAL', counterparty: { account_id: 'A-OTHER', bank: 'Byte', name: 'Payee', first_seen: null },
+  });
+  const failure = await store.decide(payment);
+  assert.equal(failure.status, 500);
+  assert.strictEqual(await store.decide(payment), failure);
+  const session = store.sessions.get(night.start.session_id);
+  assert.deepEqual(session.history.map(record => record.seq), [1]);
+  assert.equal(session.accounts.get(payment.account_id).balance, 100n);
+  assert.equal(session.accounts.get('A-OTHER').balance, 40n);
+  await store.decide(night.event(3, 'ANALYST_VERDICT', { ref_seq: 2, verdict: 'FRAUD' }));
+  assert.equal(session.confirmedFraudPayees.size, 0);
+});
+
+test('failed INTERNAL hold capture keeps the reservation open until a later verdict can settle it', async () => {
+  const night = synthetic({ rules: defaultRules('HOLD', 'MULE_ACTIVITY') });
+  const store = withMissingReceiverAtCommit(3);
+  await store.decide(night.start);
+  const payment = night.payment(2, {
+    amount: 20, rail: 'INTERNAL', counterparty: { account_id: 'A-OTHER', bank: 'Byte', name: 'Payee', first_seen: null },
+  });
+  assert.equal((await store.decide(payment)).body.decision, 'HOLD');
+  const verdict = sequence => night.event(sequence, 'ANALYST_VERDICT', { ref_seq: 2, verdict: 'LEGIT' });
+  assert.equal((await store.decide(verdict(3))).status, 500);
+  const session = store.sessions.get(night.start.session_id);
+  assert.equal(session.accounts.get(payment.account_id).balance, 100n);
+  assert.equal(session.accounts.get(payment.account_id).reserved, 20n);
+  assert.equal(session.accounts.get('A-OTHER').balance, 40n);
+  assert.equal(session.holds.get(2).open, true);
+  assert.equal((await store.decide(verdict(4))).body.decision, 'ACK');
+  assert.equal(session.accounts.get(payment.account_id).balance, 80n);
+  assert.equal(session.accounts.get(payment.account_id).reserved, 0n);
+  assert.equal(session.accounts.get('A-OTHER').balance, 60n);
+  assert.equal(session.holds.get(2).open, false);
+});
+
+test('a failure while building a HOLD response leaves the reservation and capacity available', async () => {
+  const night = synthetic({ hold_capacity_per_hour: 1, rules: defaultRules('HOLD', 'MULE_ACTIVITY') });
+  const store = createStore({
+    prepare,
+    processEvent(session, record) {
+      if (record.seq === 2) {
+        Object.defineProperty(record.trace, 'decision', { set() { throw new Error('Response build failed'); } });
+      }
+      return processEvent(session, record);
+    },
+  });
+  await store.decide(night.start);
+  assert.equal((await store.decide(night.payment(2))).status, 500);
+  const session = store.sessions.get(night.start.session_id);
+  assert.equal(session.holds.size, 0);
+  assert.equal(session.holdUsedByHour.size, 0);
+  assert.equal((await store.decide(night.payment(3))).body.decision, 'HOLD');
+  assert.equal(session.holdUsedByHour.size, 1);
+});
+
+test('the same FRAUD verdict releases a hold but never refunds a capacity-overflow approval', async () => {
+  const store = createStore({ prepare, processEvent });
+  const decisions = await Promise.all([0, 1].map(async capacity => {
+    const night = synthetic({ hold_capacity_per_hour: capacity, rules: defaultRules('HOLD', 'MULE_ACTIVITY') });
+    night.start.config.accounts[1].balance = 50;
+    await store.decide(night.start);
+    const transfer = night.payment(2, {
+      amount: 40, rail: 'INTERNAL', counterparty: { account_id: 'A-OTHER', bank: 'Byte', name: 'Payee', first_seen: null },
+    });
+    const original = await store.decide(transfer);
+    await store.decide(night.event(3, 'ANALYST_VERDICT', { ref_seq: 2, verdict: 'FRAUD' }));
+    const nightState = store.sessions.get(transfer.session_id);
+    assert.deepEqual([...nightState.accounts.values()].map(account => account.balance), capacity ? [100n, 50n] : [60n, 90n]);
+    assert.deepEqual([...nightState.accounts.values()].map(account => account.reserved), [0n, 0n]);
+    assert.ok(nightState.confirmedFraudPayees.has('A-OTHER'));
+    assert.strictEqual(await store.decide(transfer), original);
+    return original.body.decision;
+  }));
+  assert.deepEqual(decisions, ['APPROVE', 'HOLD']);
+});

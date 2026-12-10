@@ -4,6 +4,7 @@ const express = require('express');
 
 const { createStore } = require('./session');
 const { prepare, processEvent } = require('./pipeline');
+const { stringifyExact } = require('./exact-json');
 
 function createApp(options) {
   const { reportInternalError = () => console.error('Night Watch: internal request failure'), ...storeOptions } = options ?? {};
@@ -23,7 +24,7 @@ function createApp(options) {
     }
     const result = await store.decide(body);
     if (result.status >= 500) reportInternalError();
-    return res.status(result.status).json(result.body);
+    return res.status(result.status).type('application/json').send(stringifyExact(result.body));
   });
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);

@@ -6,6 +6,7 @@ const { join } = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { keywords, features, eventTypes } = require('./keywords');
 const { own, object, decisions, reasons } = require('./validate');
+const { compactInteger, isInteger } = require('./exact-json');
 
 const MISSING = 'unknown.feature';
 const cache = new Map();
@@ -69,7 +70,7 @@ function parseValue(text, literals) {
   if (value === 'null') return null;
   if (enumValues.has(value)) return enumValues.get(value);
   value = value.replace(/\s+(?:taka|minutes?|times?|days?|percent|per cent|%)$/, '');
-  if (/^-?\d+$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
+  if (/^-?\d+$/.test(value)) return compactInteger(BigInt(value));
   return undefined;
 }
 
@@ -98,14 +99,26 @@ function matchSubject(text) {
   return historicalSubject(subject);
 }
 
+const historyScopes = [
+  [/\b(?:same|this)[ -](?:source |sender |customer's )?account\b/, 'account_id'],
+  [/\b(?:same|this)[ -]card\b/, 'card_id'],
+  [/\b(?:same|this)[ -]device\b|\bon the device\b/, 'device_id'],
+  [/\b(?:same|this)[ -]customer\b|\bby the customer\b/, 'customer.id'],
+  [/\b(?:same|this)[ -](?:payee|counterparty)\b/, 'counterparty.account_id'],
+];
+
 function historicalSubject(subject) {
   if (/[;,]|\b(?:either|both)\b|\b(?:and|or) (?:the|this|its) .+\b(?:is|equals|was|has)\b/.test(subject)) {
     return undefined;
   }
   const window = /\b(?:in|during|over|of) (?:the |last |previous |past |preceding )*(\d+) minutes\b/.exec(subject);
   if (!window) return undefined;
+  if (/\b(?:average|median|minimum|smallest|percentile)\b/.test(subject)) return MISSING;
   const minutes = Number(window[1]);
-  const current = /\b(?:including|counting|with) (?:this|the current)\b/.test(subject);
+  const excluding = /\b(?:excluding|without|not counting|does not include) (?:this|the current)\b|\bcurrent (?:event|payment|transfer) does not count\b/.test(subject);
+  const current = !excluding &&
+    /\b(?:including|counting|with) (?:this|the current)\b|\bcurrent (?:event|payment|transfer) (?:also )?counts\b/.test(subject);
+  const priorOnly = /\b(?:earlier|prior|previous)\b/.test(subject.slice(0, window.index)) && !current;
   const total = /\b(?:sum|total)\b/.test(subject);
   const max = /\b(?:largest|maximum|highest|biggest)\b/.test(subject);
   let candidates = [];
@@ -125,7 +138,7 @@ function historicalSubject(subject) {
     } else if (/customer/.test(subject) && !/login device/.test(subject)) candidates = ['dev_people_60m'];
     else candidates = ['devices_60m'];
   } else if (/transfers?.*cash[- ]?outs?|cash[- ]?outs?.*transfers?/.test(subject) && /device/.test(subject)) {
-    if (!/\b10000\b/.test(subject)) return MISSING;
+    if (!/\bat least 10000\b|\b10000(?: taka)? or more\b/.test(subject)) return MISSING;
     candidates = ['dev_big_60m'];
   } else if (/transfers?.*logins?|logins?.*transfers?/.test(subject) && total) {
     candidates = ['cust_amt_60m'];
@@ -133,7 +146,11 @@ function historicalSubject(subject) {
     candidates = ['bills_20m'];
   } else if (/card payments?|card transactions?/.test(subject)) {
     if (max) candidates = ['card_max_' + minutes + 'm'];
-    else if (/\b(?:small|at most 100|no more than 100|100 taka or less)\b/.test(subject)) candidates = ['small_card_10m'];
+    else if (/\b(?:small|at most|no more than|less than|or less|below|under)\b/.test(subject)) {
+      if (!/\b(?:at most|no more than) 100\b|\b100(?: taka)? or less\b/.test(subject) &&
+          /\b(?:at most|no more than|less than|or less|below|under)\b/.test(subject)) return MISSING;
+      candidates = ['small_card_10m'];
+    }
     else candidates = [{ 5: 'card_cnt_5m', 10: 'card_count_10m', 15: 'card_txn_15m', 30: 'card_30m' }[minutes]];
   } else if (/cash[- ]?outs?/.test(subject)) {
     candidates = [max ? 'cash_max_45m' : minutes === 60 ? 'cash_count_60m' : 'cashouts_10m'];
@@ -144,7 +161,11 @@ function historicalSubject(subject) {
 
   for (const name of candidates) {
     const fact = 'f.' + name;
-    if (features[fact]?.minutes === minutes) return fact;
+    const recipe = features[fact];
+    if (recipe?.minutes !== minutes) continue;
+    if (historyScopes.some(([pattern, key]) => pattern.test(subject) && key !== recipe.key)) continue;
+    if ((current && !recipe.includeCurrent) || ((excluding || priorOnly) && recipe.includeCurrent)) continue;
+    return fact;
   }
   if (candidates.length) return MISSING;
   return undefined;
@@ -192,14 +213,14 @@ function parseProseMetric(text) {
   if (ago) {
     const subject = text.slice(0, ago.index);
     const match = agoSubjects.find(([pattern]) => pattern.test(subject));
-    if (match) return leaf(match[1], ago[2] === 'less' ? 'lte' : 'gte', Number(ago[1]));
+    if (match) return leaf(match[1], ago[2] === 'less' ? 'lte' : 'gte', compactInteger(BigInt(ago[1])));
   }
   const history = /^(.*?)\b(?:(at least|no more than|more than|less than) (-?\d+)|(-?\d+) or (more|less)) (.+)$/.exec(text);
   if (!history) return null;
   const [, before, bound, first, second, suffix, after] = history;
   const fact = historicalSubject(before + ' ' + after);
   const ops = { 'at least': 'gte', 'no more than': 'lte', 'more than': 'gt', 'less than': 'lt', more: 'gte', less: 'lte' };
-  return leaf(fact, ops[bound || suffix], Number(first || second));
+  return leaf(fact, ops[bound || suffix], compactInteger(BigInt(first || second)));
 }
 
 function parseLeaf(text, literals) {
@@ -224,7 +245,7 @@ function parseLeaf(text, literals) {
   for (const bound of bounds) {
     const ops = { 'at least': 'gte', 'no more than': 'lte', 'more than': 'gt', 'less than': 'lt' };
     const number = parseValue(value.slice(bound.index + bound[0].length), literals);
-    if (typeof number === 'number') {
+    if (isInteger(number)) {
       const comparison = leaf(matchSubject(value.slice(0, bound.index)), ops[bound[1]], number);
       if (comparison) return comparison;
     }
@@ -244,7 +265,7 @@ function parseLeaf(text, literals) {
   return impliedLeaf(value) || parseProseMetric(value);
 }
 
-function splitPoints(text, connectors) {
+function splitPoints(text, connectors, literals) {
   const points = [];
   let depth = 0;
   for (const token of text.matchAll(/\(|\)|,\s*(?:and |or )?|;\s*|\s+(?:and|or)\s+/g)) {
@@ -256,6 +277,12 @@ function splitPoints(text, connectors) {
       const after = text.slice(token.index + separator.length);
       if (/^or$/.test(separator.trim()) &&
           (/^(?:more|less|older|null)\b/.test(after) || /\bago$/.test(before))) continue;
+      const list = Array.from(before.matchAll(/\b(?:one of|none of|contains any of)\b/g)).at(-1);
+      if (list) {
+        const nextValue = after.split(/[(),;]|\s+and\s+|\s+or\s+(?!more\b|older\b)/, 1)[0];
+        const prefix = before.slice(list.index + list[0].length).replace(/,?\s*ignoring case[:,]?/g, ':');
+        if (parseList(prefix + separator + nextValue, literals)) continue;
+      }
       points.push({ start: token.index, end: token.index + separator.length });
     }
   }
@@ -295,7 +322,7 @@ function parseCondition(input, literals) {
 
   function group(text, depth, operation, explicit) {
     const connectors = operation === 'all' ? /^(?:and|, *(?:and)?|;)$/ : /^(?:or|, *(?:or)?|;)$/;
-    const points = splitPoints(text, connectors);
+    const points = splitPoints(text, connectors, literals);
     const opposite = operation === 'all' ? 'any' : 'all';
     function segment(source) {
       const text = clean(source);
@@ -378,7 +405,7 @@ function keysAre(value, names) {
 }
 
 function scalar(value) {
-  return value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value);
+  return value === null || typeof value === 'string' || typeof value === 'boolean' || isInteger(value);
 }
 
 function validateCondition(node, depth = 1) {
@@ -390,7 +417,7 @@ function validateCondition(node, depth = 1) {
   if (!keysAre(node, ['fact', 'op', 'value']) || typeof node.fact !== 'string' ||
       (!own(keywords, node.fact) && node.fact !== MISSING)) return false;
   const { op, value } = node;
-  if (['gt', 'gte', 'lt', 'lte'].includes(op)) return Number.isSafeInteger(value);
+  if (['gt', 'gte', 'lt', 'lte'].includes(op)) return isInteger(value);
   if (op === 'eq' || op === 'neq' || op === 'is_missing') return scalar(value);
   if (op === 'in' || op === 'not_in') return Array.isArray(value) && value.every(scalar);
   return op === 'contains_any' && Array.isArray(value) && value.every(item => typeof item === 'string');

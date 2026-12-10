@@ -76,3 +76,66 @@ test('sessions reuse account ids without sharing ledger or sequences', async () 
   assert.equal((await store.decide(a.payment(2, { amount: 70 }))).body.balance_after, 30);
   assert.equal((await store.decide(b.payment(2))).body.balance_after, 90);
 });
+
+test('early SESSION_END waits after disjoint gaps and earlier replies remain replayable', async () => {
+  const night = synthetic({ gap_timeout_ms: 10 });
+  const store = createStore({ prepare, processEvent });
+  await store.decide(night.start);
+  const end = store.decide(night.event(8, 'SESSION_END'));
+  const prior = night.payment(5);
+  const payment = store.decide(prior);
+  const original = await payment;
+  assert.equal(original.body.balance_after, 90);
+  assert.equal((await end).body.decision, 'ACK');
+  assert.deepEqual(store.sessions.get(night.start.session_id).history.map(record => record.seq), [1, 5, 8]);
+  for (const sequence of [2, 3, 4, 6, 7]) {
+    assert.deepEqual((await store.decide(night.payment(sequence))).body, { error: 'STALE_SEQ' });
+  }
+  assert.strictEqual(await store.decide(prior), original);
+});
+
+test('retry identity preserves deep field order independence, array order, and optional field presence', async () => {
+  const night = synthetic();
+  const store = createStore({ prepare, processEvent });
+  await store.decide(night.start);
+  const event = { ...night.payment(2), memo: null, extra: { b: [1, 2], a: { x: 1 } } };
+  const original = await store.decide(event);
+  assert.strictEqual(await store.decide({ ...event, extra: { a: { x: 1 }, b: [1, 2] } }), original);
+  assert.deepEqual((await store.decide({ ...event, extra: { ...event.extra, b: [2, 1] } })).body, {
+    error: 'PAYLOAD_MISMATCH',
+  });
+  const { memo, ...omitted } = event;
+  assert.deepEqual((await store.decide(omitted)).body, { error: 'PAYLOAD_MISMATCH' });
+});
+
+for (const corrected of [true, false]) {
+  test('an invalid gap filler and failed update do not corrupt later history, correction ' + corrected, async () => {
+    const night = synthetic({ gap_timeout_ms: 25 });
+    const store = createStore({ prepare, processEvent });
+    await store.decide(night.start);
+    const fourth = store.decide(night.payment(4, { amount: 30 }));
+    const failed = night.event(3, 'RULES_UPDATE', { rules: {
+      ...night.defaultRules, rules: [{ id: 'bad', priority: 1, enabled: true, text: '' }],
+    } });
+    const third = store.decide(failed);
+    assert.strictEqual(store.decide(failed), third);
+    const fields = { customer: night.customer, device_id: 'D-1', geo: 'Dhaka' };
+    const login = night.event(2, 'LOGIN', { ...fields, success: false });
+    assert.deepEqual((await store.decide(night.event(2, 'LOGIN', fields))).body, { error: 'MISSING_FIELD' });
+    if (corrected) assert.equal((await store.decide(login)).body.decision, 'ACK');
+    assert.equal((await third).status, 422);
+    assert.equal((await fourth).body.balance_after, 70);
+    if (!corrected) assert.deepEqual((await store.decide(login)).body, { error: 'STALE_SEQ' });
+
+    const rules = { ...night.defaultRules, version: 'successful', rules: [{
+      id: 'new', priority: 1, enabled: true,
+      text: 'If the number of failed logins in the last 20 minutes is at least 1, hold it as mule activity and keep checking the rest.',
+    }] };
+    assert.equal((await store.decide(night.event(5, 'RULES_UPDATE', { rules }))).body.decision, 'ACK');
+    const sixth = (await store.decide(night.payment(6, { amount: 60 }))).body;
+    assert.equal(sixth.decision, corrected ? 'HOLD' : 'APPROVE');
+    assert.equal(sixth.balance_after, 10);
+    assert.equal(sixth.facts['f.failed_logins_20m'], corrected ? 1 : 0);
+    assert.strictEqual(await store.decide(failed), await third);
+  });
+}

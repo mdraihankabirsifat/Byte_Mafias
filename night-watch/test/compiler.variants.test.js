@@ -84,6 +84,12 @@ const cases = [
     gte('f.dev_big_60m', 3)],
   ['both the number of failed logins on the same device in the last 30 minutes is at least 2 and the number of different customers on the same device in the last 60 minutes is at least 3',
     all(gte('f.dev_fail_30m', 2), gte('f.dev_people_60m', 3))],
+  ['the number of earlier logins of the same customer in the 45 minutes before this event whose success is false is at least 2',
+    gte('f.failed_logins_45m', 2)],
+  ['the number of earlier logins of the same device whose success equals false in the last 30 minutes is at least 2',
+    gte('f.dev_fail_30m', 2)],
+  ['the number of earlier card payments of the same card whose merchant country is "BD" in the 10 minutes before this event is at least 2',
+    gte('unknown.feature', 2)],
   ['both the number of distinct devices used for login in the last 60 minutes is at least 2 and the number of failed logins in the last 25 minutes is at least 3',
     all(gte('f.devices_60m', 2), gte('f.failed_25m', 3))],
   ['all of these: the number of failed logins in the last 20 minutes is at least 1, the number of failed logins in the last 30 minutes is at least 2, the number of failed logins in the last 45 minutes is at least 3, and the number of failed logins in the last 60 minutes is at least 4',
@@ -138,6 +144,16 @@ for (const [index, [phrase, when]] of cases.entries()) {
     assert.deepEqual(result.rules[0], { id: 'V', priority: 1, enabled: true, when, then: { decision, reason, freeze }, stop });
   });
 }
+
+test('a disabled rule cannot trigger model fallback or fail a ruleset', async () => {
+  const ruleset = request('If the amount is at least 12, approve it with no fraud reason and keep checking the rest.');
+  ruleset.rules.unshift({
+    id: 'disabled', priority: 0, enabled: false,
+    text: 'If the internal trust index is at least 93, decline it as mule activity and keep checking the rest.',
+  });
+  const result = await compile(ruleset, { fallback: async () => assert.fail('Disabled rule used fallback') });
+  assert.deepEqual(result.rules.map(rule => rule.id), ['V']);
+});
 
 test('invalid model output retries once and successful translation is cached', async () => {
   const ruleset = request('Unusual but meaningful phrasing for fallback retry.');

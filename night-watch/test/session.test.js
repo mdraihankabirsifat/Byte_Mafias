@@ -108,6 +108,28 @@ test('retry identity preserves deep field order independence, array order, and o
   assert.deepEqual((await store.decide(omitted)).body, { error: 'PAYLOAD_MISMATCH' });
 });
 
+test('a known pending or completed sequence rejects differences before event validation', async () => {
+  const night = synthetic();
+  const store = createStore({ prepare, processEvent });
+  await store.decide(night.start);
+  const event = night.payment(3);
+  const original = store.decide(event);
+  const mismatch = { status: 409, body: { error: 'PAYLOAD_MISMATCH' } };
+
+  assert.deepEqual(await store.decide({ ...event, amount: 0 }), mismatch);
+  assert.deepEqual(await store.decide(night.payment(2, { amount: 0 })),
+    { status: 400, body: { error: 'INVALID_FIELD' } });
+  assert.deepEqual(await store.decide({ ...event, seq: '3' }),
+    { status: 400, body: { error: 'INVALID_FIELD' } });
+  assert.deepEqual(await store.decide({ ...event, session_id: 'unknown-session' }),
+    { status: 400, body: { error: 'UNKNOWN_SESSION' } });
+  assert.equal((await store.decide(night.payment(2))).body.balance_after, 90);
+  assert.equal((await original).body.balance_after, 80);
+  assert.deepEqual(await store.decide({ ...event, type: 'NOT_AN_EVENT' }), mismatch);
+  assert.deepEqual(await store.decide({ ...event, memo: null }), mismatch);
+  assert.strictEqual(store.decide(event), original);
+});
+
 for (const corrected of [true, false]) {
   test('an invalid gap filler and failed update do not corrupt later history, correction ' + corrected, async () => {
     const night = synthetic({ gap_timeout_ms: 25 });

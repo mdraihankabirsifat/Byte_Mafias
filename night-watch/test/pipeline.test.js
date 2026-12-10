@@ -105,6 +105,49 @@ test('an earlier freeze rule takes effect when the final rule also declines, and
   assert.equal('facts' in declined, false);
 });
 
+test('D2 keeps match order, deduplicates reasons and stops at the last evaluated match', async () => {
+  const night = synthetic({ rules: rules(
+    'If the amount is 20, approve it with no fraud reason and keep checking the rest.',
+    'If the amount is 20, hold it as mule activity and keep checking the rest.',
+    "If the amount is 20, decline it as mule activity and don't check any further rules.",
+    'If the amount is 20, decline it as card testing and freeze the account and keep checking the rest.',
+  ) });
+  const store = createStore({ prepare, processEvent });
+  await store.decide(night.start);
+  const { body } = await store.decide(night.payment(2, { amount: 20 }));
+  assert.equal(body.decision, 'DECLINE');
+  assert.deepEqual(body.reason_codes, ['MULE_ACTIVITY']);
+  assert.deepEqual(body.matched_rules, ['R-0', 'R-1', 'R-2']);
+  assert.deepEqual(body.actions, []);
+  assert.equal(body.balance_after, 100);
+});
+
+test('only typed optional LOGIN amounts and MFS devices contribute to the documented features', async () => {
+  const night = synthetic({ rules: rules(
+    'If the total amount of transfers or logins of the same customer in the last 60 minutes is at least 23, hold it as mule activity and keep checking the rest.',
+    'If the number of transfers or cash-outs of at least 10000 from the same device in the last 60 minutes is at least 2, decline it as mule activity and keep checking the rest.',
+  ) });
+  night.start.config.accounts[0].balance = 60000;
+  const store = createStore({ prepare, processEvent });
+  await store.decide(night.start);
+  const { customer, device_id, geo, account_id } = night.payment(2);
+  const login = { customer, device_id, geo, success: false };
+  const cashout = { customer, account_id, geo, agent_id: 'Agent', amount: 10000 };
+  for (const [index, extras] of [
+    [{}, {}],
+    [{ amount: null }, { device_id: null }],
+    [{ amount: '23' }, { device_id: 1 }],
+    [{ amount: 23 }, { device_id }],
+  ].entries()) {
+    const response = await store.decide(night.event(2 + index * 2, 'LOGIN', { ...login, ...extras[0] }));
+    assert.equal(response.body.decision, 'ACK');
+    const cash = await store.decide(night.event(3 + index * 2, 'MFS_CASHOUT', { ...cashout, ...extras[1] }));
+    assert.equal(cash.status, 200);
+  }
+  const { body } = await store.decide(night.payment(10));
+  assert.deepEqual(body.facts, { 'f.cust_amt_60m': 23, 'f.dev_big_60m': 1 });
+});
+
 test('a FRAUD verdict on a previously approved transfer flags the payee without changing balance', async () => {
   const night = synthetic({
     rules: rules('If the payee is confirmed fraud, decline it as mule activity and keep checking the rest.'),

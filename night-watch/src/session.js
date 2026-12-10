@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
-const { validate, normalize } = require('./validate');
+const { validate, normalize, object, own } = require('./validate');
 const { parseTimestamp } = require('./timeutil');
 
 const ACK = { decision: 'ACK', reason_codes: ['NONE'], matched_rules: [], actions: [] };
@@ -105,15 +105,18 @@ function createStore({ processEvent = () => ok(), prepare = () => null } = {}) {
 
   function decide(body) {
     const started = performance.now();
-    let session = sessions.get(body?.session_id);
-    const violation = validate(body, session);
-    if (violation) return Promise.resolve(error(400, violation));
+    let session = object(body) && own(body, 'session_id') ? sessions.get(body.session_id) : undefined;
+    const existing = session && own(body, 'seq') ? session.records.get(body.seq) : undefined;
+    // Statement §8.4 compares any delivery for a recorded identity with its original payload.
+    if (!existing) {
+      const violation = validate(body, session);
+      if (violation) return Promise.resolve(error(400, violation));
+      if (session && body.seq < session.nextSeq) return Promise.resolve(error(409, 'STALE_SEQ'));
+    }
     const hash = createHash('sha256').update(canonical(body)).digest('hex');
-    const existing = session?.records.get(body.seq);
     if (existing) {
       return existing.hash === hash ? existing.promise : Promise.resolve(error(409, 'PAYLOAD_MISMATCH'));
     }
-    if (session && body.seq < session.nextSeq) return Promise.resolve(error(409, 'STALE_SEQ'));
 
     const event = normalize(body);
     if (!session) {

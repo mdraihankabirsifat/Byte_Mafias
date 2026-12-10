@@ -6,8 +6,8 @@ const { once } = require('node:events');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { createApp } = require('../src/server');
-const { processEvent } = require('../src/pipeline');
-const { synthetic } = require('../tools/http');
+const { prepare, processEvent } = require('../src/pipeline');
+const { send, synthetic } = require('../tools/http');
 
 function post(base, event, signal = AbortSignal.timeout(3000)) {
   return fetch(base + '/decide', {
@@ -95,6 +95,29 @@ test('unexpected processing errors return no internal details and trigger a diag
   assert.equal(result.status, 500);
   assert.deepEqual(await result.json(), {});
   assert.equal(diagnostics, 1);
+});
+
+test('a gap and a stuck compilation share one HTTP request budget', { timeout: 10000 }, async t => {
+  const night = synthetic({ gap_timeout_ms: 1500 });
+  const server = createApp({
+    prepare(event) {
+      return event.type === 'RULES_UPDATE' ? new Promise(() => {}) : prepare(event);
+    },
+  }).listen(0, '127.0.0.1');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await send(night.start, base)).status, 200);
+  const [update, payment] = await Promise.all([
+    send(night.event(3, 'RULES_UPDATE', { rules: night.defaultRules }), base),
+    send(night.payment(4), base),
+  ]);
+  assert.equal(update.status, 422);
+  assert.deepEqual(update.body, { error: 'COMPILATION_FAILED' });
+  assert.equal(payment.status, 200);
+  assert.equal(payment.body.balance_after, 90);
+  assert.ok(update.ms < 8000 && payment.ms < 8000);
+  assert.deepEqual((await send(night.payment(2), base)).body, { error: 'STALE_SEQ' });
 });
 
 async function startProcess(t) {

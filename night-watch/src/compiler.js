@@ -124,7 +124,7 @@ function historicalSubject(subject) {
   const max = /\b(?:largest|maximum|highest|biggest)\b/.test(subject);
   let candidates = [];
 
-  if (/failed (?:log[- ]?ins?|to log in)|unsuccessful logins?/.test(subject)) {
+  if (/failed (?:log[- ]?ins?|to log in)|unsuccessful logins?|\blogins?\b.*\bwhose success (?:is|equals) false\b/.test(subject)) {
     candidates = /same device|on (?:this|the) device/.test(subject)
       ? ['dev_fail_30m'] : [minutes === 25 ? 'failed_25m' : 'failed_logins_' + minutes + 'm'];
   } else if (/outgoing (?:payments?|amount)|total outgoing/.test(subject)) {
@@ -146,6 +146,7 @@ function historicalSubject(subject) {
   } else if (/bill payments?|bills paid/.test(subject)) {
     candidates = ['bills_20m'];
   } else if (/card payments?|card transactions?/.test(subject)) {
+    if (/\b(?:whose|where(?: the)?) merchant (?:country|category|id)\b/.test(subject)) return MISSING;
     if (max) candidates = ['card_max_' + minutes + 'm'];
     else if (/\b(?:small|at most|no more than|less than|or less|below|under)\b/.test(subject)) {
       if (!/\b(?:at most|no more than) 100\b|\b100(?: taka)? or less\b/.test(subject) &&
@@ -486,7 +487,7 @@ async function compile(ruleset, { fallback = callModel, budgetMs = 6000 } = {}) 
   let timer;
   try {
     const rules = await Promise.race([
-      Promise.all(ruleset.rules.map(async rule => ({
+      Promise.all(ruleset.rules.filter(rule => rule.enabled).map(async rule => ({
         id: rule.id, priority: rule.priority, enabled: rule.enabled,
         ...structuredClone(await translate(rule.text, deadline, fallback)),
       }))),

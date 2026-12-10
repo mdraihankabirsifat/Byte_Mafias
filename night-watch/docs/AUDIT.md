@@ -16,4 +16,4 @@
 | Request and model budgets | Yes, local and simulated fallback | [session.js](../src/session.js#L51), [compiler.js](../src/compiler.js#L436), [loadgen.js](../tools/loadgen.js#L5) | Live latency depends on hosting and the optional model. |
 | Night 0 end-to-end | Yes | [replay.js](../tools/replay.js#L14), [pipeline.test.js](../test/pipeline.test.js#L19) | Seven published responses checked, including wave 4 then 3. |
 | One always-on HTTPS instance | Configuration prepared | [render.yaml](../../render.yaml) | Needs an authenticated hosting workspace and paid compute provisioning. |
-| Public URLs and submission | Pending | [README.md](../README.md) | HTTPS and hosted video URLs must exist before the three links can be verified. |
+| Public URLs and submission | Pending | [README.md](../../README.md) | HTTPS and hosted video URLs must exist before the three links can be verified. |

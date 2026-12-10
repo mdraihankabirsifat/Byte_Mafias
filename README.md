@@ -8,7 +8,19 @@ Night Watch is a real-time fraud decision API for the fictional Byte City Bank. 
 - **Live health check** [GET /health](https://byte-mafias.onrender.com/health)
 - **Source repository** [mdraihankabirsifat/Byte_Mafias](https://github.com/mdraihankabirsifat/Byte_Mafias)
 
-[Setup](#setup-and-run) · [API](#api) · [Worked example](#worked-example) · [Architecture](#architecture-and-stack) · [Testing](#testing) · [Deployment and submission](#deployment-and-submission) · [Credits](#ai-disclosure-and-credits)
+[Design decisions](#design-decisions) · [Setup](#setup-and-run) · [API](#api) · [Worked example](#worked-example) · [Architecture](#architecture-and-stack) · [Testing](#testing) · [Deployment and submission](#deployment-and-submission) · [Credits](#ai-disclosure-and-credits)
+
+## Design decisions
+
+These three implementation choices cover cases the official documents leave open or describe differently.
+
+| Case | What Night Watch does |
+|---|---|
+| **Multiple rules match (D2)** | The last match reached before evaluation ends supplies the decision. For example, a `HOLD` rule that allows evaluation to continue can be followed by a matching `DECLINE` rule, yielding `DECLINE`. Reason codes follow match order. Duplicate codes and redundant `NONE` values are removed. |
+| **Consecutive sequences are missing** | One configured timeout covers the entire consecutive gap. If sequence 5 is waiting for 3 and 4 and both remain missing when the timer expires, the service processes 5. A valid later delivery of 3 or 4 receives `409 STALE_SEQ`. |
+| **Optional fields used by history features** | The rule language refers to `LOGIN.amount` and `MFS_CASHOUT.device_id`, which the event schema omits. A valid whole-Taka amount contributes to `f.cust_amt_60m`, and a string device ID lets an eligible cash-out contribute to `f.dev_big_60m`. Missing, null, or incorrectly typed values are ignored for those calculations. |
+
+[Full design decisions and specification references](night-watch/docs/DECISIONS.md)
 
 ## Setup and run
 
@@ -169,7 +181,7 @@ flowchart LR
 | `features.js` and `timeutil.js` | History-based facts and inclusive event-time windows in Bangladesh time |
 | `pipeline.js` | Credits, debits, holds, freeze actions, analyst verdicts and settlement |
 
-Rule updates replace the active ruleset and retain prior history. Duplicate deliveries return the original response, including after a rules update. Internally, a hold reserves funds until an analyst releases or captures it. When several rules match, this implementation uses the last matched rule’s decision under the team’s documented D2 assumption. [Module interfaces](night-watch/docs/INTERFACES.md) · [Design decisions](night-watch/docs/DECISIONS.md)
+Rule updates replace the active ruleset and retain prior history. Duplicate deliveries return the original response, including after a rules update. Internally, a hold reserves funds until an analyst releases or captures it. [Module interfaces](night-watch/docs/INTERFACES.md)
 
 ### Decision pipeline
 

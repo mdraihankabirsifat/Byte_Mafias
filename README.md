@@ -8,19 +8,7 @@ Night Watch is a real-time fraud decision API for the fictional Byte City Bank. 
 - **Live health check** [GET /health](https://byte-mafias.onrender.com/health)
 - **Source repository** [mdraihankabirsifat/Byte_Mafias](https://github.com/mdraihankabirsifat/Byte_Mafias)
 
-[Design decisions](#design-decisions) · [Setup](#setup-and-run) · [API](#api) · [Worked example](#worked-example) · [Architecture](#architecture-and-stack) · [Testing](#testing) · [Deployment and submission](#deployment-and-submission) · [Credits](#ai-disclosure-and-credits)
-
-## Design decisions
-
-These three implementation choices cover cases the official documents leave open or describe differently.
-
-| Case | What Night Watch does |
-|---|---|
-| **Multiple rules match (D2)** | The last match reached before evaluation ends supplies the decision. For example, a `HOLD` rule that allows evaluation to continue can be followed by a matching `DECLINE` rule, yielding `DECLINE`. Reason codes follow match order. Duplicate codes and redundant `NONE` values are removed. |
-| **Consecutive sequences are missing** | One configured timeout covers the entire consecutive gap. If sequence 5 is waiting for 3 and 4 and both remain missing when the timer expires, the service processes 5. A valid later delivery of 3 or 4 receives `409 STALE_SEQ`. |
-| **Optional fields used by history features** | The rule language refers to `LOGIN.amount` and `MFS_CASHOUT.device_id`, which the event schema omits. A valid whole-Taka amount contributes to `f.cust_amt_60m`, and a string device ID lets an eligible cash-out contribute to `f.dev_big_60m`. Missing, null, or incorrectly typed values are ignored for those calculations. |
-
-[Full design decisions and specification references](night-watch/docs/DECISIONS.md)
+[Setup](#setup-and-run) · [API](#api) · [Worked example](#worked-example) · [Design decisions](#design-decisions) · [Architecture](#architecture-and-stack) · [Testing](#testing) · [Deployment and submission](#deployment-and-submission) · [Credits](#ai-disclosure-and-credits)
 
 ## Setup and run
 
@@ -158,6 +146,18 @@ The transfer returns HTTP 200 and reserves 300 Taka. The reported fact is the 1,
 ```
 
 Resend the same transfer to observe idempotency. To start a fresh demo, change `session_id` in both files.
+
+## Design decisions
+
+These three implementation choices cover cases the official documents leave open or describe differently.
+
+| Case | What Night Watch does |
+|---|---|
+| **Multiple rules match (D2)** | The last match reached before evaluation ends supplies the decision. For example, a `HOLD` rule that allows evaluation to continue can be followed by a matching `DECLINE` rule, yielding `DECLINE`. Reason codes follow match order. Duplicate codes and redundant `NONE` values are removed. |
+| **Consecutive sequences are missing** | One configured timeout covers the entire consecutive gap. If sequence 5 is waiting for 3 and 4 and both remain missing when the timer expires, the service processes 5. A valid later delivery of 3 or 4 receives `409 STALE_SEQ`. |
+| **Optional fields used by history features** | The rule language refers to `LOGIN.amount` and `MFS_CASHOUT.device_id`, which the event schema omits. A valid whole-Taka amount contributes to `f.cust_amt_60m`, and a string device ID lets an eligible cash-out contribute to `f.dev_big_60m`. Missing, null, or incorrectly typed values are ignored for those calculations. |
+
+[Full design decisions and specification references](night-watch/docs/DECISIONS.md)
 
 ## Architecture and stack
 
